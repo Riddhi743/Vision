@@ -1,0 +1,554 @@
+/* Extra moving instruments (see Fx.tsx). Colours come from the theme variables in hud.css. */
+
+/* ---------- Arc theme: cyan on near-black ---------- */
+.hud[data-theme="arc"] {
+  --ink: #e6fbff;
+  --ink-rgb: 230, 251, 255;
+  --accent: #1fe0ff;
+  --accent-rgb: 31, 224, 255;
+  --accent2-rgb: 0, 132, 255;
+  --mute: #8db4c2;
+  --hot: #ff8a3d;
+  --space: #021019;
+  --neb1: 0, 150, 255;
+  --neb2: 0, 84, 150;
+  --neb3: 24, 230, 215;
+  --neb4: 0, 200, 255;
+}
+.hud-swatch.is-arc {
+  background: linear-gradient(135deg, #1fe0ff, #0084ff);
+}
+
+/* ---------- Behind the glass: drifting grid and a scan line ---------- */
+.hud-fx {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.hud-grid {
+  position: absolute;
+  inset: 0;
+  opacity: calc(0.55 + var(--level) * 0.45);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 46%, transparent 20%, #000 88%);
+  mask-image: radial-gradient(ellipse at 50% 46%, transparent 20%, #000 88%);
+}
+.hud-grid i {
+  position: absolute;
+  inset: -64px;
+  background-image:
+    linear-gradient(rgba(var(--accent-rgb), 0.085) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--accent-rgb), 0.085) 1px, transparent 1px);
+  background-size: 64px 64px;
+  animation: hud-grid 16s linear infinite;
+  will-change: transform;
+}
+.hud[data-phase="working"] .hud-grid i {
+  animation-duration: 3s;
+}
+.hud-scan {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 150px;
+  border-bottom: 1px solid rgba(var(--accent-rgb), 0.3);
+  background: linear-gradient(180deg, transparent, rgba(var(--accent-rgb), 0.07));
+  transform: translateY(-150px);
+  animation: hud-scan 9s linear infinite;
+  will-change: transform;
+}
+.hud[data-phase="working"] .hud-scan {
+  animation-duration: 2.6s;
+}
+
+/* ---------- Top bar: a light that runs along the bottom edge, and the equalizer ---------- */
+.hud-top::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat;
+  background-size: 220px 1px;
+  animation: hud-edge 7s linear infinite;
+  pointer-events: none;
+}
+.hud[data-phase="working"] .hud-top::after {
+  animation-duration: 1.8s;
+}
+.hud-eq {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+}
+.hud-eq i {
+  width: 3px;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: bottom;
+  transform: scaleY(calc(0.16 + var(--level) * var(--k, 1)));
+}
+.hud-eq i:nth-child(1) {
+  --k: 0.9;
+}
+.hud-eq i:nth-child(2) {
+  --k: 1.6;
+}
+.hud-eq i:nth-child(3) {
+  --k: 2.2;
+}
+.hud-eq i:nth-child(4) {
+  --k: 1.3;
+}
+.hud-eq i:nth-child(5) {
+  --k: 0.7;
+}
+.hud[data-phase="working"] .hud-eq i {
+  animation: hud-eq 0.7s ease-in-out infinite alternate;
+}
+.hud[data-phase="working"] .hud-eq i:nth-child(2n) {
+  animation-duration: 0.45s;
+}
+.hud[data-phase="working"] .hud-eq i:nth-child(3) {
+  animation-duration: 0.58s;
+}
+.hud[data-phase="listening"] .hud-eq i {
+  background: var(--hot);
+}
+
+/* ---------- Around the orb ---------- */
+.hud-stage {
+  position: relative;
+}
+.hud-reticle {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--accent);
+  pointer-events: none;
+}
+.hud-reticle g {
+  transform-origin: 200px 200px;
+}
+.hud-rt-teeth {
+  stroke-width: 1.4;
+  opacity: calc(0.28 + var(--level) * 0.7);
+  animation: hud-spin 38s linear infinite;
+}
+.hud-rt-seg {
+  stroke-width: 3;
+  opacity: calc(0.3 + var(--level) * 0.5);
+  animation: hud-spin 60s linear infinite reverse;
+}
+.hud-rt-seg circle {
+  transform-origin: 200px 200px;
+  transform: scale(calc(1 + var(--level) * 0.03));
+}
+.hud-rt-chase {
+  stroke-width: 3;
+  animation: hud-spin 9s linear infinite;
+}
+.hud-rt-dots {
+  stroke-width: 1.6;
+  opacity: 0.55;
+  animation: hud-spin 80s linear infinite reverse;
+}
+.hud-rt-arcs {
+  stroke-width: 1.2;
+  opacity: 0.7;
+  animation: hud-spin 70s linear infinite;
+}
+.hud-rt-arcs .is-thick {
+  stroke-width: 4;
+}
+.hud-rt-marks {
+  fill: var(--accent);
+  stroke: none;
+  animation: hud-spin 26s linear infinite reverse;
+}
+.hud-rt-cross {
+  stroke-width: 2;
+  animation: hud-blink 2.4s ease-in-out infinite;
+}
+.hud-rt-leaders {
+  stroke-width: 1;
+  opacity: 0.6;
+}
+.hud-rt-leaders circle {
+  fill: var(--accent);
+  stroke: none;
+  animation: hud-blink 1.6s ease-in-out infinite;
+}
+.hud[data-phase="working"] .hud-rt-teeth {
+  animation-duration: 5s;
+}
+.hud[data-phase="working"] .hud-rt-seg {
+  animation-duration: 9s;
+}
+.hud[data-phase="working"] .hud-rt-chase {
+  animation-duration: 1.5s;
+}
+.hud[data-phase="working"] .hud-rt-arcs {
+  animation-duration: 8s;
+}
+.hud[data-phase="working"] .hud-rt-marks {
+  animation-duration: 4s;
+}
+.hud[data-phase="listening"] .hud-rt-chase,
+.hud[data-phase="listening"] .hud-rt-cross {
+  stroke: var(--hot);
+}
+
+/* Radar sweep between the sphere and the outer rings */
+.hud-sweep {
+  position: absolute;
+  inset: 3%;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 76%, rgba(var(--accent-rgb), 0.26) 100%);
+  -webkit-mask-image: radial-gradient(closest-side, transparent 56%, #000 78%);
+  mask-image: radial-gradient(closest-side, transparent 56%, #000 78%);
+  opacity: 0.5;
+  animation: hud-spin 7s linear infinite;
+  transition: opacity 0.4s;
+  pointer-events: none;
+}
+.hud[data-phase="listening"] .hud-sweep,
+.hud[data-phase="speaking"] .hud-sweep {
+  opacity: 0.85;
+}
+.hud[data-phase="working"] .hud-sweep {
+  opacity: 1;
+  animation-duration: 1.4s;
+}
+
+/* Brackets on the corners of the scope; they close in while listening */
+.hud-brk {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 0 solid var(--accent);
+  transition:
+    transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 0.2s;
+  animation: hud-blink 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+.hud-brk.is-tl {
+  top: 0;
+  left: 0;
+  border-top-width: 2px;
+  border-left-width: 2px;
+  --in: 12px, 12px;
+}
+.hud-brk.is-tr {
+  top: 0;
+  right: 0;
+  border-top-width: 2px;
+  border-right-width: 2px;
+  --in: -12px, 12px;
+}
+.hud-brk.is-bl {
+  bottom: 0;
+  left: 0;
+  border-bottom-width: 2px;
+  border-left-width: 2px;
+  --in: 12px, -12px;
+}
+.hud-brk.is-br {
+  right: 0;
+  bottom: 0;
+  border-right-width: 2px;
+  border-bottom-width: 2px;
+  --in: -12px, -12px;
+}
+.hud[data-phase="listening"] .hud-brk {
+  border-color: var(--hot);
+  transform: translate(var(--in));
+  animation: none;
+}
+.hud[data-phase="working"] .hud-brk {
+  animation-duration: 0.6s;
+}
+
+/* Live readouts in the corners of the scope */
+.hud-callouts p {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  padding: 7px 10px;
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--mute);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.hud-callouts b {
+  font: 400 12.5px/1.25 "B612 Mono", ui-monospace, monospace;
+  color: var(--accent);
+}
+.hud-callouts .is-tl {
+  top: 0;
+  left: 0;
+}
+.hud-callouts .is-tr {
+  top: 0;
+  right: 0;
+  text-align: right;
+}
+.hud-callouts .is-bl {
+  bottom: 0;
+  left: 0;
+}
+.hud-callouts .is-br {
+  right: 0;
+  bottom: 0;
+  text-align: right;
+}
+@container (max-width: 430px) or (max-height: 430px) {
+  .hud-callouts,
+  .hud-rt-leaders {
+    display: none;
+  }
+}
+
+/* Wires from the rails to the orb. Pulses run inwards, and outwards while answering. */
+.hud-wire {
+  position: absolute;
+  top: 50%;
+  width: calc((100cqw - min(100cqw, 100cqh)) / 2 + 24px);
+  height: 1px;
+  overflow: hidden;
+  background: var(--faint);
+  pointer-events: none;
+}
+.hud-wire.is-l {
+  left: -24px;
+}
+.hud-wire.is-r {
+  right: -24px;
+  transform: scaleX(-1);
+}
+.hud-wire::before,
+.hud-wire::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--accent)) no-repeat;
+  background-size: 46px 1px;
+  transform: translateX(-100%);
+  animation: hud-wire 3.6s linear infinite;
+}
+.hud-wire::after {
+  animation-delay: -1.8s;
+}
+.hud[data-phase="working"] .hud-wire::before,
+.hud[data-phase="working"] .hud-wire::after {
+  animation-duration: 0.8s;
+}
+.hud[data-phase="working"] .hud-wire::after {
+  animation-delay: -0.4s;
+}
+.hud[data-phase="speaking"] .hud-wire::before,
+.hud[data-phase="speaking"] .hud-wire::after {
+  animation-direction: reverse;
+  animation-duration: 1.4s;
+}
+
+/* Scrolling scales beside the orb; the pointer sits at the sound level */
+.hud-tape {
+  position: absolute;
+  top: 22cqh;
+  width: 14px;
+  height: 56cqh;
+  pointer-events: none;
+}
+.hud-tape.is-l {
+  left: -18px;
+}
+.hud-tape.is-r {
+  right: -18px;
+  transform: scaleX(-1);
+}
+.hud-tape i {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 18%, #000 82%, transparent);
+}
+.hud-tape i::before {
+  content: "";
+  position: absolute;
+  inset: -40px 0;
+  background-image:
+    linear-gradient(var(--accent) 1px, transparent 1px), linear-gradient(var(--line) 1px, transparent 1px);
+  background-size:
+    14px 40px,
+    7px 8px;
+  background-repeat: repeat-y;
+  animation: hud-tape 2.6s linear infinite;
+}
+.hud-tape.is-r i::before {
+  animation-direction: reverse;
+}
+.hud[data-phase="working"] .hud-tape i::before {
+  animation-duration: 0.5s;
+}
+.hud-tape b {
+  position: absolute;
+  top: calc((1 - var(--level)) * 100%);
+  left: 16px;
+  margin-top: -5px;
+  border: 5px solid transparent;
+  border-right-color: var(--accent);
+  border-left-width: 0;
+}
+.hud[data-phase="listening"] .hud-tape b {
+  border-right-color: var(--hot);
+}
+
+/* ---------- Signal panel ---------- */
+.hud-left .hud-block:nth-child(4) {
+  animation-delay: 0.46s;
+}
+.hud-signal {
+  display: block;
+  width: 100%;
+  height: 76px;
+  margin-bottom: 8px;
+  border: 1px solid var(--faint);
+  background: rgba(0, 0, 0, 0.35);
+}
+
+/* ---------- Motion ---------- */
+@keyframes hud-grid {
+  to {
+    transform: translate(64px, 64px);
+  }
+}
+@keyframes hud-scan {
+  to {
+    transform: translateY(100vh);
+  }
+}
+@keyframes hud-edge {
+  from {
+    background-position: -220px 0;
+  }
+  to {
+    background-position: calc(100% + 220px) 0;
+  }
+}
+@keyframes hud-eq {
+  from {
+    transform: scaleY(0.2);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@keyframes hud-wire {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes hud-tape {
+  to {
+    transform: translateY(40px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud *::after {
+    animation: none !important;
+  }
+  .hud-scan {
+    display: none;
+  }
+}
+
+/* ---------- Colour flow ----------
+   The theme colours are registered as real colours and number lists, so the browser can
+   blend from one theme to the next instead of switching. Change the 8s to taste. */
+@property --ink {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #eef2ff;
+}
+@property --accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #63d4ff;
+}
+@property --mute {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #a3aed0;
+}
+@property --hot {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ff5c9a;
+}
+@property --space {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #070b1e;
+}
+@property --ink-rgb {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 238, 242, 255;
+}
+@property --accent-rgb {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 99, 212, 255;
+}
+@property --accent2-rgb {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 168, 108, 255;
+}
+@property --neb1 {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 43, 77, 255;
+}
+@property --neb2 {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 138, 60, 255;
+}
+@property --neb3 {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 255, 63, 197;
+}
+@property --neb4 {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 47, 215, 255;
+}
+.hud {
+  transition-property: --ink,
+    --accent,
+    --mute,
+    --hot,
+    --space,
+    --ink-rgb,
+    --accent-rgb,
+    --accent2-rgb,
+    --neb1,
+    --neb2,
+    --neb3,
+    --neb4;
+  transition-duration: 8s;
+  transition-timing-function: ease-in-out;
+}

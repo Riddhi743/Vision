@@ -1,0 +1,24 @@
+# VISION backend. Python 3.10 or newer.
+#   pip install -r requirements.txt
+# Speaking on an NVIDIA graphics card needs requirements-gpu.txt as well.
+
+# Web server
+fastapi==0.162.5
+uvicorn==0.54.0
+python-multipart==0.0.32
+pydantic==2.14.4
+
+# Claude
+anthropic==2.25.0
+python-dotenv==1.2.5
+
+# Data files (CSV and Excel)
+pandas==2.3.3
+openpyxl==3.1.5
+
+# Browser agent (uses the Chrome or Edge already installed on the machine)
+playwright==1.66.1
+
+# Speech to text
+faster-whisper==1.2.1
+numpy==2.2.6

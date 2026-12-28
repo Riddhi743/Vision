@@ -1,0 +1,32 @@
+# Secrets and personal data: never upload
+.env
+.env.*
+!.env.example
+backend/contacts.json
+backend/browser_profile/
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Files the app creates
+backend/generated_site/
+backend/*.wav
+backend/*.db
+backend/*.sqlite
+
+# Frontend
+node_modules/
+dist/
+*.local
+
+# Tools and editors
+.github/modernize/
+.claude/
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db

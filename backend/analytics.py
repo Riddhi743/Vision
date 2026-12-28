@@ -1,0 +1,54 @@
+import json, sqlite3, time
+import pandas as pd
+from llm import ask_llm
+
+ALLOWED = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION}
+
+SYSTEM = """You answer questions about one uploaded dataset, stored as SQLite table `data`.
+Return JSON: {"sql": "...", "explanation": "...", "assumptions": "..."}.
+
+1. If the question needs a calculation or a lookup, write ONE SQLite SELECT query
+   in "sql". Use only the listed columns. Compare text case-insensitively.
+2. If the question is about the dataset itself (what it is, what it contains,
+   its columns, what could be analysed), set "sql" to "" and answer in
+   "explanation" using the file name, row count and column list. Say what the
+   data appears to be about and name the main columns.
+3. If neither is possible, set "sql" to "" and say why in "explanation"."""
+
+def schema(df, share_values):
+    dates = df.attrs.get("date_cols", [])
+    lines = []
+    for c in df.columns:
+        col = df[c]
+        line = f"{c} ({'date, stored as YYYY-MM-DD text' if c in dates else col.dtype})"
+        if c != "source_row" and col.notna().any() and (c in dates or col.dtype.kind in "if"):
+            line += f" from {col.min()} to {col.max()}"
+        elif share_values and col.dtype.kind == "O" and col.nunique() <= 15:
+            line += f" values: {col.dropna().unique().tolist()}"
+        lines.append(line)
+    return "\n".join(lines)
+def run_sql(df, sql):
+    con = sqlite3.connect(":memory:")
+    df.to_sql("data", con, index=False)
+    con.set_authorizer(lambda action, *_: sqlite3.SQLITE_OK
+                       if action in ALLOWED else sqlite3.SQLITE_DENY)
+    deadline = time.monotonic() + 5
+    con.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
+    try:
+        chunks = pd.read_sql_query(sql, con, chunksize=1000)
+        return next(chunks, pd.DataFrame())
+    finally:
+        con.close()
+
+def answer(df, question, history, share_values):
+    prompt = (f"File: {df.attrs.get('name', 'unknown')}\nRows: {len(df)}\n"
+              f"Columns:\n{schema(df, share_values)}\n\n"
+              f"Question: {question}")
+    plan = json.loads(ask_llm(SYSTEM, prompt, json_mode=True))
+    try:
+        plan["result"] = run_sql(df, plan["sql"]) if plan.get("sql") else None
+    except Exception as e:
+        retry = f"{prompt}\n\nYour SQL failed:\n{plan['sql']}\nError: {e}\nReturn a corrected query."
+        plan = json.loads(ask_llm(SYSTEM, retry, json_mode=True))
+        plan["result"] = run_sql(df, plan["sql"]) if plan.get("sql") else None
+    return plan

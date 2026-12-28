@@ -1,0 +1,14 @@
+# Optional: run speech to text on an NVIDIA graphics card (much faster than CPU).
+# Install after requirements.txt:
+#   pip install -r requirements-gpu.txt
+# Without this, speech to text falls back to a small model on the CPU.
+
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.10.0+cu128
+torchaudio==2.10.0+cu128
+
+# Optional backend voice (Indic Parler-TTS). Needs about 4 GB of free graphics memory
+# on top of Whisper, and TTS_ENGINE=parler in .env. Off by default: the browser speaks.
+# transformers==4.46.1
+# soundfile==0.14.0
+# parler_tts @ git+https://github.com/huggingface/parler-tts.git
