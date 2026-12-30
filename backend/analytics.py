@@ -2,10 +2,12 @@ import json, sqlite3, time
 import pandas as pd
 from llm import ask_llm
 
+MAX_HISTORY = 6                # earlier questions kept, so a short answer to "which one?" makes sense
+
 ALLOWED = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION}
 
 SYSTEM = """You answer questions about one uploaded dataset, stored as SQLite table `data`.
-Return JSON: {"sql": "...", "explanation": "...", "assumptions": "..."}.
+Return JSON: {"sql": "...", "explanation": "...", "assumptions": "...", "question": "..."}.
 
 1. If the question needs a calculation or a lookup, write ONE SQLite SELECT query
    in "sql". Use only the listed columns. Compare text case-insensitively.
@@ -13,7 +15,13 @@ Return JSON: {"sql": "...", "explanation": "...", "assumptions": "..."}.
    its columns, what could be analysed), set "sql" to "" and answer in
    "explanation" using the file name, row count and column list. Say what the
    data appears to be about and name the main columns.
-3. If neither is possible, set "sql" to "" and say why in "explanation"."""
+3. If neither is possible, set "sql" to "" and say why in "explanation".
+4. Ask instead of assuming. If the question fits more than one column, measure or
+   period and the choice would change the answer (for example "sales" when there are
+   both amount and quantity columns, or "last month" when the dates do not make it
+   clear), set "sql" to "" and put one short question in "question", naming the choices.
+   Do not ask when only one column fits or the earlier questions settle it. Otherwise
+   leave "question" as "". Small choices you did make go in "assumptions"."""
 
 def schema(df, share_values):
     dates = df.attrs.get("date_cols", [])
@@ -41,9 +49,17 @@ def run_sql(df, sql):
         con.close()
 
 def answer(df, question, history, share_values):
+    earlier = ""
+    for h in history[-MAX_HISTORY:]:
+        earlier += f"- User: {h['question']}\n"
+        if h.get("asked"):
+            earlier += f"  You asked: {h['asked']}\n"
+        elif h.get("sql"):
+            earlier += f"  You ran: {h['sql']}\n"
     prompt = (f"File: {df.attrs.get('name', 'unknown')}\nRows: {len(df)}\n"
               f"Columns:\n{schema(df, share_values)}\n\n"
-              f"Question: {question}")
+              + (f"Earlier questions:\n{earlier}\n" if earlier else "")
+              + f"Question: {question}")
     plan = json.loads(ask_llm(SYSTEM, prompt, json_mode=True))
     try:
         plan["result"] = run_sql(df, plan["sql"]) if plan.get("sql") else None

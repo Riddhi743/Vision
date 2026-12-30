@@ -26,7 +26,7 @@ interface SREvent {
   readonly resultIndex: number;
   readonly results: ArrayLike<SRResult>;
 }
-interface SRInstance {
+export interface SRInstance {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
@@ -39,7 +39,7 @@ interface SRInstance {
 }
 type SRConstructor = new () => SRInstance;
 
-function getRecognizer(): SRConstructor | null {
+export function getRecognizer(): SRConstructor | null {
   if (typeof window === "undefined") return null;
   const w = window as unknown as {
     SpeechRecognition?: SRConstructor;
@@ -63,6 +63,8 @@ export interface Heard {
 export interface UseVoiceOptions {
   /** Language for the live preview, e.g. "hi-IN". Defaults to the browser language. */
   lang?: string;
+  /** Language the user chose to speak in, e.g. "hi-IN". Leave unset to let the backend detect it. */
+  serverLang?: string;
   /** Backend speech-to-text endpoint. Pass null to use only the browser's recognition. */
   transcribeUrl?: string | null;
   /** Called every animation frame while listening, and once with (0, empty) on stop. */
@@ -73,12 +75,13 @@ export interface UseVoiceOptions {
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
-async function transcribeOnServer(url: string, audio: Blob): Promise<Heard | null> {
+async function transcribeOnServer(url: string, audio: Blob, lang?: string): Promise<Heard | null> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 20000);
   try {
     const form = new FormData();
     form.append("file", audio, "speech.webm");
+    if (lang) form.append("language", lang); // the chosen language: the model need not work it out
     const res = await fetch(url, { method: "POST", body: form, signal: controller.signal });
     if (!res.ok) return null;
     const data = (await res.json()) as Partial<Heard>;
@@ -141,7 +144,7 @@ export function useVoice(options: UseVoiceOptions = {}) {
     let heard: Heard | null = null;
     if (audio && audio.size > 2000 && url) {
       setTranscribing(true);
-      heard = await transcribeOnServer(url, audio);
+      heard = await transcribeOnServer(url, audio, opts.current.serverLang);
       if (!alive.current) return;
       setTranscribing(false);
     }
@@ -244,6 +247,8 @@ export function useVoice(options: UseVoiceOptions = {}) {
         window.AudioContext ??
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new Ctx();
+      // Started by the wake word there is no click behind it, and the browser may hold it paused.
+      void ctx.resume().catch(() => undefined);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.75;

@@ -8,13 +8,18 @@ Run it from the folder that holds analytics.py, data.py and site_builder.py:
 The frontend reaches it through the Vite proxy at /api.
 """
 import json
+import os
+import subprocess
+import re
 import threading
 import time
 import uuid
 from types import SimpleNamespace
 
-from fastapi import FastAPI, File, HTTPException, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
+import psutil
 import speech
 import analytics
 import browser_agent
@@ -24,7 +29,9 @@ import llm
 import phone
 import research
 import data
+import live
 import site_builder
+import video_editor
 
 app = FastAPI(title="VISION API")
 
@@ -34,8 +41,10 @@ def load_speech_in_background():
     # Whisper takes a while to load (and far longer to download the first time).
     # Start now, without holding up the API, so the first spoken request is not the one that waits.
     speech.warm()
+    threading.Thread(target=llm.connect, daemon=True).start()
     # Listing the installed apps takes a couple of seconds; have it ready for the first request.
     threading.Thread(target=computer_agent.machine_facts, daemon=True).start()
+    threading.Thread(target=video_editor.clean_old, daemon=True).start()
 
 MAX_BYTES = 20 * 1024 * 1024          # largest upload accepted
 MAX_ROWS = 200                        # most rows sent back to the browser
@@ -47,8 +56,31 @@ DATASETS: dict[str, dict] = {}
 BROWSES: dict[str, dict] = {}           # session_id -> session (see browser_agent.new_session)
 COMPUTERS: dict[str, dict] = {}         # session_id -> session (see computer_agent.new_session)
 CHATS: dict[str, list] = {}             # chat_id -> conversation lines (see chat.reply)
+VIDEOS: dict[str, dict] = {}            # session_id -> session (see video_editor.new_session)
 SITES: dict[str, dict] = {}             # site_id -> session (see site_builder.new_session)
 MAX_IMAGE_CHARS = 7_000_000             # about 5 MB once decoded, the most the model accepts
+
+
+LIVES: dict[str, live.Live] = {}        # live_id -> what a running request is doing (see live.py)
+LIVE_ID = re.compile(r"^[0-9a-f]{8,64}$")
+
+
+def watched(live_id: str | None) -> live.Live:
+    """A place for an agent to say what it is doing. Readable only when the request named an id."""
+    watching = live.Live()
+    if live_id and LIVE_ID.match(live_id):
+        remember(LIVES, live_id, watching)
+    return watching
+
+
+@app.get("/api/live/{live_id}")
+def live_read(live_id: str, run: int = -1, at: int = 0, page: int = 0):
+    """What a running request has done since the caller last looked."""
+    watching = LIVES.get(live_id)
+    if watching is None:
+        return {"stage": "", "percent": None, "mode": None, "run": 0, "restart": False, "code": "",
+                "html": None, "html_seq": 0, "steps": [], "done": False}
+    return watching.read(run, max(0, at), page)
 
 
 def remember(store: dict, key: str, value) -> None:
@@ -72,6 +104,35 @@ def health():
     return {"ok": True, "model": llm.MODEL}
 
 
+_gpu_seen = {"at": 0.0, "value": None}
+
+
+def gpu_percent():
+    """How busy the NVIDIA card is, or None without one. Asked at most every three seconds."""
+    if time.time() - _gpu_seen["at"] > 3:
+        _gpu_seen["at"] = time.time()
+        try:
+            out = subprocess.run(
+                ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=3,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            _gpu_seen["value"] = float(out.stdout.strip().splitlines()[0])
+        except Exception:
+            _gpu_seen["value"] = None
+    return _gpu_seen["value"]
+
+
+@app.get("/api/system")
+def system():
+    """Live load of this PC, for the system monitor: each a percentage in use."""
+    return {
+        "cpu": psutil.cpu_percent(interval=0.2),   # measured over a fifth of a second
+        "ram": psutil.virtual_memory().percent,
+        "gpu": gpu_percent(),
+        "disk": psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\").percent,
+    }
+
+
 class ChatBody(BaseModel):
     message: str
     chat_id: str | None = None
@@ -92,6 +153,8 @@ def chat_endpoint(body: ChatBody):
             # It needs live information: look it up, and keep the same conversation going.
             found = research.answer(body.message, turns)
             answer = found["spoken"]
+            if found.get("asks"):               # it asked a question instead of searching
+                found = None
     except ValueError as e:
         raise HTTPException(422, str(e))
     except Exception as e:
@@ -117,7 +180,7 @@ def research_endpoint(body: ResearchBody):
     except Exception as e:
         raise HTTPException(503, f"The research agent failed: {e}")
     remember(CHATS, chat_id, turns)
-    return {"chat_id": chat_id, "reply": found["spoken"], "research": found}
+    return {"chat_id": chat_id, "reply": found["spoken"], "research": None if found.get("asks") else found}
 
 
 @app.post("/api/upload")
@@ -162,11 +225,13 @@ def ask(body: AskBody):
         out = analytics.answer(ds["df"], body.question, ds["history"], body.share_values)
     except Exception as e:
         raise HTTPException(422, f"Could not answer: {e}")
-    ds["history"].append({"question": body.question, "sql": out.get("sql")})
+    ds["history"].append({"question": body.question, "sql": out.get("sql"), "asked": out.get("question")})
+    del ds["history"][:-analytics.MAX_HISTORY]
     result = out.get("result")
     return {
         "question": body.question,
-        "explanation": out.get("explanation", ""),
+        # When the analyst needs to know more, its question is what gets shown and spoken.
+        "explanation": out.get("question") or out.get("explanation", ""),
         "sql": out.get("sql", ""),
         "assumptions": out.get("assumptions", ""),
         "source": ds["source"],
@@ -230,6 +295,7 @@ def phone_call(body: CallBody):
 class WorkBody(BaseModel):
     message: str
     session_id: str | None = None
+    live_id: str | None = None          # read /api/live/{live_id} to follow the request
 
 
 class StopBody(BaseModel):
@@ -282,12 +348,87 @@ def computer_stop(body: StopBody):
     return stop(COMPUTERS, body)
 
 
+# ---------------------------------------------------------------------------
+# Video editing
+# ---------------------------------------------------------------------------
+
+VIDEO_ID = re.compile(r"^[0-9a-f]{8,64}$")
+VIDEO_FILE = re.compile(r"^[A-Za-z0-9_]+\.(mp4|gif|mp3|webm)$")
+VIDEO_KEEP = 4                          # videos are large: keep only the last few sessions
+
+
+def video_session(session_id: str | None) -> tuple[str, dict]:
+    session_id = session_id or uuid.uuid4().hex
+    if not VIDEO_ID.match(session_id):
+        raise HTTPException(422, "That video session id is not valid.")
+    session = VIDEOS.get(session_id)
+    if session is None:
+        session = VIDEOS[session_id] = video_editor.new_session()
+        while len(VIDEOS) > VIDEO_KEEP:
+            video_editor.discard(VIDEOS.pop(next(iter(VIDEOS))))
+    return session_id, session
+
+
+def video_call(run):
+    try:
+        return run()
+    except video_editor.Busy as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except Exception as e:
+        raise HTTPException(503, f"The video agent failed: {e}")
+
+
+@app.post("/api/video/upload")
+def video_upload(file: UploadFile = File(...), session_id: str = Form(""), live_id: str = Form("")):
+    """Add a video. The first one is the video being edited; later ones wait to be joined on."""
+    session_id, session = video_session(session_id or None)
+    watching = watched(live_id or None)
+    try:
+        return video_call(lambda: video_editor.add_clip(session, session_id, file.filename or "", file.file, watching))
+    finally:
+        watching.done = True
+
+
+@app.post("/api/video")
+def video(body: WorkBody):
+    """Edit the uploaded video as asked. "question" is set when it needs to know more first."""
+    session_id, session = video_session(body.session_id)
+    watching = watched(body.live_id)
+    try:
+        return video_call(lambda: video_editor.handle(session, session_id, body.message, watching))
+    finally:
+        watching.done = True
+
+
+@app.post("/api/video/stop")
+def video_stop(body: StopBody):
+    session = VIDEOS.get(body.session_id)
+    if session:
+        video_editor.stop(session)
+    return {"ok": True}
+
+
+@app.get("/api/video/file/{session_id}/{name}")
+def video_file(session_id: str, name: str, download: bool = False):
+    """A video or export made in this session. Only files of that session can be read."""
+    session = VIDEOS.get(session_id)
+    if not session or not session.get("dir") or not VIDEO_FILE.match(name):
+        raise HTTPException(404, "That file is not available any more.")
+    path = session["dir"] / name
+    if not path.is_file():
+        raise HTTPException(404, "That file is not available any more.")
+    return FileResponse(path, filename=f"vision-{name}" if download else None)
+
+
 class SiteBody(BaseModel):
     instruction: str
     site_id: str | None = None
     image: str | None = None            # reference image, base64 without the data: prefix
     image_type: str = "image/jpeg"
     drop_image: bool = False            # forget the reference image of this session
+    live_id: str | None = None          # read /api/live/{live_id} to watch the page being made
 
 
 @app.post("/api/site")
@@ -296,26 +437,42 @@ def site(body: SiteBody):
     builder needs to know more first; the other one is null."""
     site_id = body.site_id or uuid.uuid4().hex
     session = SITES.get(site_id) or site_builder.new_session()
+    watching = watched(body.live_id)
     try:
         if body.drop_image:
-            session["image"] = None
+            session["image"] = session["shot"] = None
         if body.image:
             if len(body.image) > MAX_IMAGE_CHARS:
                 raise ValueError("That image is too large. Use one under 5 MB.")
             site_builder.set_image(session, body.image_type, body.image)
-        out = site_builder.build(body.instruction, session)
+        out = site_builder.build(body.instruction, session, watching)
     except Exception as e:
         raise HTTPException(422, str(e))
+    finally:
+        watching.done = True
     remember(SITES, site_id, session)
     return {"site_id": site_id, **out}
 
 @app.post("/api/transcribe")
-def transcribe(file: UploadFile = File(...)):
+def transcribe(file: UploadFile = File(...), language: str = Form("")):
+    """`language` is the code of the language the user chose to speak in ("en", "hi"); empty to detect it."""
     raw = file.file.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise HTTPException(413, "That recording is too long.")
     try:
-        return speech.hear(raw)
+        return speech.hear(raw, language=language[:2].lower() or None)
+    except Exception as e:
+        raise HTTPException(503, f"Speech recognition is unavailable: {e}")
+
+
+@app.post("/api/wake")
+def wake(file: UploadFile = File(...), language: str = Form("")):
+    """Does this bit of speech start with "Hey Vision"? Checked on this computer only."""
+    raw = file.file.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise HTTPException(413, "That recording is too long.")
+    try:
+        return speech.wake(raw, language=language[:2].lower() or None)
     except Exception as e:
         raise HTTPException(503, f"Speech recognition is unavailable: {e}")
 

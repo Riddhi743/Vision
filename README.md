@@ -8,12 +8,13 @@ A Jarvis-style voice console for Windows. You talk or type; VISION answers, rese
 |---|---|
 | Chat | Answers general questions and routes each request to the right agent |
 | Research | Searches the web, reads pages and reports what trustworthy sources say, with links |
-| Website builder | Builds a single-page site from a description or a reference image |
+| Website builder | Builds a single-page site from a description or a reference image, copies a live page from its address in a few seconds, and edits either by voice |
 | Data analyst | Answers questions about an uploaded CSV or Excel file |
 | Browser | Opens sites in Chrome, finds things and can order, only after you confirm |
 | Computer | Opens apps, runs PowerShell and writes files; anything that changes the PC asks first |
+| Video editor | Edits an uploaded video by voice: trim, cut out a part, reel and square shapes, captions from the speech, text, speed, fades, joining clips, GIF and MP3 export, with undo. Runs on your machine with a bundled FFmpeg |
 | Phone | Places calls through Windows Phone Link when a phone is paired, after you confirm |
-| Voice | Speech to text in English, Hindi and other Indian languages; replies are spoken by the browser |
+| Voice | Hold Space to talk, or switch on "Wake" and say "Hey Vision". Speech to text in English, Hindi and other Indian languages runs on your own machine; replies are spoken by the browser |
 
 ## Requirements
 
