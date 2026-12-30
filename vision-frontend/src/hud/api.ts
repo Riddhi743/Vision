@@ -37,6 +37,8 @@ export interface SiteReply {
   site_id: string;
   html: string | null;
   question: string | null;
+  /** Something to say instead of the usual "ready" line, e.g. after copying a live page. */
+  note?: string | null;
 }
 
 /** What the research agent found (from /api/research, or /api/chat when it handed over). */
@@ -105,7 +107,8 @@ export async function readReference(file: File): Promise<Reference> {
   } catch {
     throw new Error("That image could not be read. Try a PNG or JPEG.");
   }
-  const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+  // Sized by width, so a long full-page screenshot keeps its text sharp.
+  const scale = Math.min(1, 1600 / bitmap.width, 14000 / bitmap.height);
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));
   canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -158,4 +161,61 @@ export async function ping(): Promise<{ ms: number; model?: string } | null> {
   } catch {
     return null;
   }
+}
+/** The video being edited (from /api/video and /api/video/upload). */
+export interface VideoState {
+  session_id: string;
+  video: {
+    url: string;
+    name: string;
+    seconds: number;
+    width: number;
+    height: number;
+    fps: number;
+    audio: boolean;
+    bytes: number;
+  } | null;
+  /** Names of extra uploaded clips waiting to be joined on. */
+  extras: string[];
+  /** Separate files made on request: a GIF, an MP3 or a WebM. */
+  exports: { url: string; name: string; kind: string }[];
+  /** What has been done to the video so far, oldest first. */
+  edits: string[];
+  can_undo: boolean;
+}
+/** What /api/video adds after a request. */
+export interface VideoReply extends VideoState {
+  reply: string;
+  /** Set when the editor needs to know more before it can go on. */
+  question: string | null;
+  steps: string[];
+}
+
+/* Sends a video. `onProgress` is called with 0..1 as the file goes up; after 1 the
+   backend is still preparing it. Uses XMLHttpRequest because fetch cannot report progress. */
+export function uploadVideo(file: File, sessionId: string | null, onProgress?: (sent: number) => void, liveId?: string): Promise<VideoState> {
+  const form = new FormData();
+  form.append("file", file);
+  if (sessionId) form.append("session_id", sessionId);
+  if (liveId) form.append("live_id", liveId);
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/video/upload");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress?.(e.loaded / e.total);
+    };
+    xhr.onerror = () => reject(new Error("The backend is not responding. Start uvicorn on port 8000."));
+    xhr.onload = () => {
+      let body: unknown = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        /* not JSON; handled below */
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body) return resolve(body as VideoState);
+      const detail = (body as { detail?: unknown } | null)?.detail;
+      reject(new Error(typeof detail === "string" ? detail : `The video could not be uploaded (${xhr.status}).`));
+    };
+    xhr.send(form);
+  });
 }

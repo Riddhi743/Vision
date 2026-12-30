@@ -13,6 +13,7 @@ __pycache__/
 
 # Files the app creates
 backend/generated_site/
+backend/video_work/
 backend/*.wav
 backend/*.db
 backend/*.sqlite

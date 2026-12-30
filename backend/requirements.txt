@@ -22,3 +22,9 @@ playwright==1.66.1
 # Speech to text
 faster-whisper==1.2.1
 numpy==2.2.6
+
+# Video editing (brings its own copy of FFmpeg)
+imageio-ffmpeg==0.8.2
+
+# System monitor (CPU, memory and disk load)
+psutil==7.2.2

@@ -62,6 +62,11 @@ Working
 - "Best" means best for the user: look at rating, number of ratings, price and delivery
   time, and say which of these you used.
 - If the site needs a delivery location and none is set, ask the user for it.
+- Ask instead of assuming. When the request leaves out something that changes what you
+  would do or pick (which of several matching items, the size, quantity or variant, a
+  budget, a date or time, a city), ask with ask_user before going on. Do not ask for
+  what the page can tell you, or about a detail that would not change the result. One
+  short question at a time.
 - If you are stuck after a few attempts (a popup you cannot close, a blocked page, a
   CAPTCHA), stop and tell the user plainly what is in the way.
 

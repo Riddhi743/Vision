@@ -12,6 +12,7 @@ missing model only breaks its own feature. Test each part on its own with:
 import glob
 import io
 import os
+import re
 import sys
 import threading
 import wave
@@ -98,7 +99,13 @@ def warm():
     def load():
         global _stt_error
         try:
-            _whisper()
+            model = _whisper()
+            # The first run of each path is slow: the voice detector and the language check
+            # load on first use. Do that now, not on the user's first words.
+            noise = np.random.default_rng(0).normal(0, 0.05, 32000).astype(np.float32)
+            with _gpu:
+                list(model.transcribe(noise, language=None, beam_size=1, vad_filter=True)[0])
+                list(model.transcribe(noise, language=None, beam_size=1)[0])
             _stt_error = None
         except Exception as e:
             _stt_error = e
@@ -109,7 +116,7 @@ def warm():
         _stt_loader.start()
 
 
-def hear(audio: bytes, wait: bool = False) -> dict:
+def hear(audio: bytes, wait: bool = False, language: str | None = None) -> dict:
     """Recorded audio (webm, wav, mp3...) -> what was said, in its own language and in English.
 
     While the model is still loading or downloading this fails at once instead of
@@ -121,7 +128,8 @@ def hear(audio: bytes, wait: bool = False) -> dict:
         raise RuntimeError(f"the speech model is not ready yet ({_stt_error or 'still loading'})")
     model = _whisper()
     with _gpu:
-        segments, info = model.transcribe(io.BytesIO(audio), language=WHISPER_LANGUAGE,
+        # Naming the language skips working it out, which is a third of the time for a short request.
+        segments, info = model.transcribe(io.BytesIO(audio), language=language or WHISPER_LANGUAGE,
                                           beam_size=5, vad_filter=True)
         text = " ".join(s.text.strip() for s in segments).strip()
         language = info.language
@@ -131,6 +139,88 @@ def hear(audio: bytes, wait: bool = False) -> dict:
                                            task="translate", beam_size=5, vad_filter=True)
             english = " ".join(s.text.strip() for s in segments).strip() or text
     return {"text": text, "english": english, "language": language}
+
+
+def captions(path: str, language: str | None = None, translate: bool = False) -> tuple[list, str]:
+    """Timed lines for a video's speech: ([(start, end, text), ...], language).
+    `path` is an audio file. translate=True writes the lines in English.
+    Lines are kept short (a few words, a few seconds) so each fits on screen while it is said."""
+    model = _whisper()
+    lines = []
+    with _gpu:
+        segments, info = model.transcribe(path, language=language or None,
+                                          task="translate" if translate else "transcribe",
+                                          beam_size=5, vad_filter=True, word_timestamps=True)
+        for segment in segments:
+            words = [w for w in (segment.words or []) if w.word.strip()]
+            if not words:
+                if segment.text.strip():
+                    lines.append((segment.start, segment.end, segment.text.strip()))
+                continue
+            line = []
+            for word in words:
+                text = "".join(w.word for w in line + [word]).strip()
+                # Start a new line when this one is long enough, or after a pause.
+                if line and (len(text) > 34 or word.end - line[0].start > 3.5 or word.start - line[-1].end > 0.7):
+                    lines.append((line[0].start, line[-1].end, "".join(w.word for w in line).strip()))
+                    line = []
+                line.append(word)
+            if line:
+                lines.append((line[0].start, line[-1].end, "".join(w.word for w in line).strip()))
+    return lines, info.language
+
+
+# ---------------------------------------------------------------------------
+# Wake phrase
+# ---------------------------------------------------------------------------
+
+# "Hey Vision" at the start of what was said. Whisper sometimes writes "version".
+WAKE = re.compile(r"^\W*(?:hey|hay|hai|hei|hi|hii|hello|ok|okay)\W+"
+                  r"(?:vision|visions|version|vizion|vishan|vishon|vishen|vijan|wision|visan)\b[\s,.!?:;-]*", re.I)
+# The same phrase as Whisper writes it in Devanagari, when the request itself is in Hindi.
+WAKE_LOCAL = re.compile(r"^\W*(?:हे|है|हेय|हाय|हेलो|हैलो|ओके)\W+(?:विजन|विज़न|विशन|वीजन|वर्जन)\W*")
+
+
+def _words(audio: bytes, language, task: str = "transcribe"):
+    """One quick pass of the speech model. Returns (text, language)."""
+    segments, info = _stt.transcribe(io.BytesIO(audio), language=language, task=task, beam_size=1,
+                                     vad_filter=True, condition_on_previous_text=False)
+    return " ".join(s.text.strip() for s in segments).strip(), info.language
+
+
+def wake(audio: bytes, language: str | None = None) -> dict:
+    """Does this stretch of speech start with "Hey Vision"?
+
+    Returns {"wake": False}, or {"wake": True, "heard": ...} where heard is the request
+    spoken after the phrase in the same breath (as hear() gives it), or None when only
+    the phrase was said. Runs on this computer only.
+
+    Built to answer fast: English speech, the usual case, takes a single pass.
+    """
+    if _stt is None:
+        warm()
+        raise RuntimeError(f"the speech model is not ready yet ({_stt_error or 'still loading'})")
+    with _gpu:
+        said, language = _words(audio, language or WHISPER_LANGUAGE)
+        found = WAKE.match(said) or WAKE_LOCAL.match(said)
+        if not found and language != "en":
+            # A short English phrase can be taken for another language. Check it as English.
+            english = _words(audio, "en")[0]
+            match = WAKE.match(english)
+            if not match:
+                return {"wake": False, "said": said}
+            if len(re.findall(r"\w+", english[match.end():])) < 2:
+                return {"wake": True, "heard": None}
+            found = WAKE_LOCAL.match(said)
+        if not found and language == "en":
+            return {"wake": False, "said": said}
+        rest = said[found.end():].strip() if found else said
+        if len(re.findall(r"\w+", rest)) < 2:
+            return {"wake": True, "heard": None}
+        english = rest
+        if language != "en":
+            english = WAKE.sub("", _words(audio, language, task="translate")[0], count=1).strip() or rest
+    return {"wake": True, "heard": {"text": rest, "english": english, "language": language}}
 
 
 # ---------------------------------------------------------------------------
