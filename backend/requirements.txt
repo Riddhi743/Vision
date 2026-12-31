@@ -28,3 +28,4 @@ imageio-ffmpeg==0.8.2
 
 # System monitor (CPU, memory and disk load)
 psutil==7.2.2
+uiautomation; sys_platform == 'win32'   # presses Send and Call in the WhatsApp app

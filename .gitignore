@@ -3,31 +3,40 @@
 .env.*
 !.env.example
 backend/contacts.json
+backend/orders.json
 backend/browser_profile/
+
+# Files the app creates while it runs
+backend/held_window.json
+backend/generated_site/
+backend/video_work/
+backend/*.wav
+backend/*.mp3
+backend/*.db
+backend/*.sqlite
 
 # Python
 venv/
 .venv/
 __pycache__/
 *.pyc
-
-# Files the app creates
-backend/generated_site/
-backend/video_work/
-backend/*.wav
-backend/*.db
-backend/*.sqlite
+.pytest_cache/
 
 # Frontend
 node_modules/
 dist/
 *.local
+*.tsbuildinfo
+npm-debug.log*
 
-# Tools and editors
+# Tools, editors and the system
 .github/modernize/
 .claude/
 .vscode/
 .idea/
 *.log
+*.tmp
+*.bak
 .DS_Store
 Thumbs.db
+desktop.ini

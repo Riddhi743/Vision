@@ -1,0 +1,338 @@
+@import url("https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Manrope:wght@400;500;600&display=swap");
+
+/* The dashboard look. Loaded after hud.css; every rule starts with .hud.is-dash or a
+   dash- class so it wins over the older layout.
+
+   Depth: the background is three layers (far colour, a middle grid, near blurred
+   shapes) that shift by different amounts against the pointer. Everything you use
+   sits on glass above them, at one of two heights.
+
+   Type: three faces, each with one job.
+     Instrument Serif   the greeting, the name, large figures
+     Manrope            everything you read or press
+     JetBrains Mono     small labels, times and readouts */
+
+.hud.is-dash {
+  --ink: #f2f3f7;
+  --ink-rgb: 242, 243, 247;
+  --accent: #6cc8ff;
+  --accent-rgb: 108, 200, 255;
+  --accent2-rgb: 150, 110, 255;
+  --mute: #8d93a6;
+  --hot: #ff7a93;
+  --good: #4ade9b;
+  --space: #07080d;
+  --line: rgba(255, 255, 255, 0.1);
+  --faint: rgba(255, 255, 255, 0.06);
+
+  --serif: "Instrument Serif", "Iowan Old Style", Georgia, serif;
+  --sans: "Manrope", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
+
+  /* Glass: a faint pane that blurs what is behind it, lit along its top edge. */
+  --glass: linear-gradient(155deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.018) 60%);
+  --glass-edge: rgba(255, 255, 255, 0.1);
+  --glass-blur: blur(26px) saturate(150%);
+  --lift-1: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 12px 28px -14px rgba(0, 0, 0, 0.7);
+  --lift-2:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 30px 60px -24px rgba(0, 0, 0, 0.85),
+    0 2px 6px rgba(0, 0, 0, 0.3);
+  --px: 0; /* pointer position, -1..1, set from JavaScript */
+  --py: 0;
+
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr) 336px;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: none;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 640px;
+  overflow: hidden;
+  background: var(--space);
+  font: 400 14px/1.5 var(--sans);
+}
+/* Section labels are small and quiet, so the content carries the page. */
+.hud.is-dash h2 {
+  margin: 0 0 16px;
+  font: 500 10.5px/1.2 var(--mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.hud.is-dash h2::before {
+  display: none;
+}
+
+.dash-dot {
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--hot);
+  box-shadow: 0 0 10px var(--hot);
+}
+
+.dash-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+.dash-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.hud.is-dash .dash-head h1 {
+  margin: 0;
+  font: 400 44px/1.05 var(--serif);
+  letter-spacing: -0.01em;
+  text-align: left;
+  color: var(--ink);
+}
+.dash-head h1 em {
+  background: linear-gradient(95deg, #8fd8ff, #b79cff 70%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.dash-head p {
+  margin-top: 8px;
+  color: var(--mute);
+}
+.hud.is-dash .hud-state {
+  order: 0;
+  width: auto;
+  margin-top: 10px;
+  font: 400 11px/1.4 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.hud.is-dash .hud-lamp {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.dash-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  margin-top: 18px;
+  overflow: auto;
+}
+
+/* What was heard, the reply, and the box to type in */
+.dash-foot {
+  flex: none;
+  padding-top: 12px;
+}
+.hud.is-dash .hud-stages {
+  margin: 0 0 6px;
+  font: 400 10.5px/1.4 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+/* Nothing to report while it is waiting, so the steps stay out of the way. */
+.hud.is-dash[data-phase="idle"] .hud-stages {
+  visibility: hidden;
+}
+.hud.is-dash .hud-talk {
+  min-height: 58px;
+}
+.hud.is-dash .hud-heard {
+  font-size: 13px;
+}
+.hud.is-dash .hud-reply {
+  font: 400 22px/1.25 var(--serif);
+}
+.hud.is-dash .hud-reply.is-empty {
+  font: 400 13px/1.4 var(--sans);
+}
+.hud.is-dash .hud-command {
+  width: min(660px, 100%);
+  height: 52px;
+  margin-top: 6px;
+  overflow: hidden;
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--lift-2);
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+.hud.is-dash .hud-command:focus-within {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  box-shadow:
+    var(--lift-2),
+    0 0 0 4px rgba(var(--accent-rgb), 0.1);
+}
+.hud.is-dash .hud-mic,
+.hud.is-dash .hud-send,
+.hud.is-dash .hud-cancel {
+  border-color: var(--faint);
+}
+.hud.is-dash .hud-mic {
+  width: 60px;
+}
+.hud.is-dash .hud-send,
+.hud.is-dash .hud-cancel {
+  padding: 0 22px;
+  font: 500 13px/1 var(--sans);
+}
+
+/* ---------- Panels (Results, Agents, Data, Phone, Settings) and right-hand cards ---------- */
+.hud.is-dash .hud-block {
+  padding: 20px 22px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 20px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--lift-2);
+}
+.hud.is-dash .hud-block::before,
+.hud.is-dash .hud-block::after {
+  display: none;
+}
+.hud.is-dash .hud-output {
+  flex: 1 1 auto;
+  min-height: 320px;
+}
+.hud.is-dash .hud-tabs button {
+  font: 500 13px/1 var(--sans);
+}
+.hud.is-dash .hud-log {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+.hud.is-dash .hud-log ol {
+  max-height: 150px;
+}
+/* the rows would all flash each time Results is opened */
+.hud.is-dash .hud-log li:not(.hud-hint):not([aria-hidden]) {
+  animation: none;
+}
+.hud.is-dash .hud-log time,
+.hud.is-dash .hud-kind,
+.hud.is-dash .hud-sql {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.hud.is-dash .hud-button {
+  border-radius: 999px;
+  padding: 0 18px;
+  font: 500 13px/1 var(--sans);
+}
+.hud.is-dash .hud-button:not(.is-quiet) {
+  border-color: rgba(255, 255, 255, 0.25);
+  background: var(--ink);
+  color: #0a0b12;
+}
+.hud.is-dash .hud-button:not(.is-quiet):hover:not(:disabled) {
+  background: #ffffff;
+  color: #0a0b12;
+}
+.hud.is-dash .hud-button.is-quiet {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.04);
+}
+.hud.is-dash .hud-button.is-quiet:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ink);
+}
+.hud.is-dash .hud-block input,
+.hud.is-dash .hud-frame,
+.hud.is-dash .hud-sql,
+.hud.is-dash .hud-signal,
+.hud.is-dash .hud-agents button {
+  border-radius: 12px;
+}
+.dash-set {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.hud.is-dash .hud-chip {
+  min-height: 36px;
+  padding: 0 16px;
+  border-color: var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  font: 500 13px/1 var(--sans);
+}
+.hud.is-dash .hud-chip[aria-pressed="true"] {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+.hud.is-dash .hud-chip option {
+  background: #12141c;
+}
+
+.hud.is-dash .hud-signal {
+  margin-bottom: 0;
+  border-color: var(--faint);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+/* ====================================================================
+   Layout. This section decides where everything sits and overrides the
+   positions given above; colours, glass and type stay as they are.
+
+     top bar     name | sections | clock, backend status
+     overview    a grid of cards: one large card for the microphone, and
+                 five small ones for session, recent activity, the reply,
+                 agents and suggestions
+     other pages one centred column, with the typing bar at the bottom
+   ==================================================================== */
+.hud.is-dash,
+.hud.is-dash[data-view="results"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* The video player in Results, and links that look like buttons */
+.hud.is-dash .hud-video {
+  flex: none;
+  width: 100%;
+  height: min(48vh, 440px);
+  border: 1px solid var(--faint);
+  background: #000000;
+  object-fit: contain;
+}
+/* With a video showing, the panel grows to fit it and the page scrolls, not the panel. */
+.hud.is-dash .hud-output:has(.hud-video) {
+  flex: none;
+}
+.hud.is-dash .hud-output:has(.hud-video) .hud-pane {
+  overflow: visible;
+}
+.hud.is-dash a.hud-button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+/* ---------- Narrower screens ---------- */
+@media (max-width: 1240px) {
+  /* two columns: the large card on top, the five small ones in pairs under it */
+  .hud.is-dash {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+}
+@media (max-width: 720px) {
+  .hud.is-dash {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+  .hud.is-dash .dash-head h1 {
+    font-size: 36px;
+  }
+}

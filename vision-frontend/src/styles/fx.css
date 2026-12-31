@@ -1,0 +1,114 @@
+/* Extra moving instruments (see Fx.tsx). Colours come from the theme variables in hud.css. */
+
+/* ---------- Arc theme: cyan on near-black ---------- */
+.hud[data-theme="arc"] {
+  --ink: #e6fbff;
+  --ink-rgb: 230, 251, 255;
+  --accent: #1fe0ff;
+  --accent-rgb: 31, 224, 255;
+  --accent2-rgb: 0, 132, 255;
+  --mute: #8db4c2;
+  --hot: #ff8a3d;
+  --space: #021019;
+  --neb1: 0, 150, 255;
+  --neb2: 0, 84, 150;
+  --neb3: 24, 230, 215;
+  --neb4: 0, 200, 255;
+}
+
+.hud-signal {
+  display: block;
+  width: 100%;
+  height: 76px;
+  margin-bottom: 8px;
+  border: 1px solid var(--faint);
+  background: rgba(0, 0, 0, 0.35);
+}
+
+/* ---------- Motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .hud *::after {
+    animation: none !important;
+  }
+}
+
+/* ---------- Colour flow ----------
+   The theme colours are registered as real colours and number lists, so the browser can
+   blend from one theme to the next instead of switching. Change the 8s to taste. */
+@property --ink {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #eef2ff;
+}
+@property --accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #63d4ff;
+}
+@property --mute {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #a3aed0;
+}
+@property --hot {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ff5c9a;
+}
+@property --space {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #070b1e;
+}
+@property --ink-rgb {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 238, 242, 255;
+}
+@property --accent-rgb {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 99, 212, 255;
+}
+@property --accent2-rgb {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 168, 108, 255;
+}
+@property --neb1 {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 43, 77, 255;
+}
+@property --neb2 {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 138, 60, 255;
+}
+@property --neb3 {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 255, 63, 197;
+}
+@property --neb4 {
+  syntax: "<number>#";
+  inherits: true;
+  initial-value: 47, 215, 255;
+}
+.hud {
+  transition-property: --ink,
+    --accent,
+    --mute,
+    --hot,
+    --space,
+    --ink-rgb,
+    --accent-rgb,
+    --accent2-rgb,
+    --neb1,
+    --neb2,
+    --neb3,
+    --neb4;
+  transition-duration: 8s;
+  transition-timing-function: ease-in-out;
+}

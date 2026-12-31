@@ -1,409 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DragEvent, FormEvent } from "react";
-import { AGENTS, pickAgent } from "../vision/agents";
-import { sayAloud, stopSpeaking, translateText } from "../vision/speech";
-import { useVoice } from "../vision/useVoice";
-import { useWake } from "../vision/useWake";
-import type { Heard } from "../vision/useVoice";
-import { Signal } from "./Fx";
-import * as sfx from "./sfx";
-import type { OrbPhase } from "./Orb";
-import { Suit } from "./Suit";
-import { FeatureArt, QuickIcon } from "./Icons";
-import type { QuickId } from "./Icons";
-import { Core } from "./Holo";
-import { CodeView, LiveFrame, pageIn, useLive, writingWhat, PreviewBox } from "./Live";
-import { getJson, ping, postJson, readReference, uploadFile, uploadVideo } from "./api";
-import type { PhoneState, VideoReply, VideoState } from "./api";
-import type { Answer, BrowseReply, ChatReply, Dataset, Reference, Research, Site, SiteReply, Table } from "./api";
-import "./hud.css";
-import "./dash.css";
-import "./deck.css";
-
-/* ---------- Settings you are likely to change ---------- */
-
-/** Agents with a working backend. The rest answer "not connected yet". */
-const CONNECTED = new Set(["analytics", "website", "browser", "research", "computer", "video"]);
-
-/** Agents that act step by step and may stop to ask: one tab, one endpoint and one wording each. */
-type Worker = "browser" | "computer";
-const WORKERS: Record<Worker, { url: string; yes: string; no: string; yesSay: string; noSay: string; empty: string }> = {
-  browser: {
-    url: "/api/browse",
-    yes: "Yes, place the order",
-    no: "No, don’t order",
-    yesSay: "Yes, place the order.",
-    noSay: "No, do not place the order.",
-    empty:
-      "Ask for something on a website and a browser window opens to do it. Try “Open Zomato and find me the best biryani”. It asks you before it orders or pays for anything.",
-  },
-  computer: {
-    url: "/api/computer",
-    yes: "Yes, go ahead",
-    no: "No, don’t",
-    yesSay: "Yes, go ahead.",
-    noSay: "No, do not do that.",
-    empty:
-      "Ask for something to be done on this PC: “open Notepad”, “how much disk space is left”, “find the PDF I downloaded yesterday”. Anything that changes or deletes something is shown to you for a yes first.",
-  },
-};
-
-/* One look: neon ribbons on near-black. The colours are in wave.css. */
-const THEMES = [{ id: "wave", name: "Wave" }] as const;
-type ThemeId = (typeof THEMES)[number]["id"];
-
-/** With Flow on, the console moves to the next theme this often (milliseconds). */
-const FLOW_EVERY = 30000;
-
-/** "call Rahul", "please dial 98765 43210": what follows the verb is who to call. */
-const CALL_REQUEST = /^\s*(?:please\s+|can you\s+|could you\s+)?(?:call|dial|ring|phone)\s+(.+)$/i;
-const SAID_YES = /\b(yes|yeah|yep|ok|okay|sure|call|go ahead|do it|haan|ha)\b/i;
-const SAID_NO = /\b(no|nope|don'?t|do not|cancel|stop|wait|nahi|mat)\b/i;
-
-/** Languages you can speak in. The code is what the browser's speech recognition expects. */
-const SPEECH_LANGS = [
-  { code: "", name: "Auto" },
-  { code: "en-IN", name: "English" },
-  { code: "hi-IN", name: "हिन्दी" },
-  { code: "bn-IN", name: "বাংলা" },
-  { code: "ta-IN", name: "தமிழ்" },
-  { code: "te-IN", name: "తెలుగు" },
-  { code: "mr-IN", name: "मराठी" },
-  { code: "gu-IN", name: "ગુજરાતી" },
-  { code: "kn-IN", name: "ಕನ್ನಡ" },
-  { code: "ml-IN", name: "മലയാളം" },
-];
-
-/** The real steps of every request, shown under the orb. */
-const STAGES = ["Route", "Run", "Reply"];
-
-type Tab = "answer" | "evidence" | "site" | "video" | "browser" | "research" | "computer";
-const TABS: Tab[] = ["answer", "evidence", "site", "video", "browser", "research", "computer"];
-const TAB_NAMES: Record<Tab, string> = {
-  answer: "Answer",
-  evidence: "Evidence",
-  site: "Website",
-  video: "Video",
-  browser: "Browser",
-  research: "Research",
-  computer: "Computer",
-};
-/* What each Explore tab is for, shown while it is still empty. Icons are one path on a 24 by 24 grid. */
-const TAB_INFO: Record<Tab, { icon: string; title: string; about: string; tries: string[] }> = {
-  answer: {
-    icon: "M4 5h16v11H9l-5 4z",
-    title: "Ask anything",
-    about: "Answers show up here. Load a file under Analytics and you can ask about your own data too.",
-    tries: ["What can you do?", "Explain black holes in simple words", "What is the total by month?"],
-  },
-  evidence: {
-    icon: "M12 3l8 3v6c0 4.500-3.200 8-8 9-4.800-1-8-4.500-8-9V6zM9 12l2 2 4-4",
-    title: "Proof behind the answer",
-    about: "The query that was run, the source it used and any assumptions appear here after a data answer.",
-    tries: [],
-  },
-  site: {
-    icon: "M3 5h18v14H3zM3 9h18M7 7h.01",
-    title: "Build a website",
-    about: "Describe a site, give a link to clone, or add a reference image. The live preview appears here.",
-    tries: ["Build a landing page for a coffee subscription", "Build a portfolio site for a photographer"],
-  },
-  video: {
-    icon: "M4 5h12v14H4zM16 10l5-3v10l-5-3",
-    title: "Edit a video",
-    about: "Upload a clip, then say what to change. The player reloads after every edit. Up to 500 MB and 20 minutes.",
-    tries: ["Add captions to my video", "Make it a reel", "Cut the first five seconds"],
-  },
-  browser: {
-    icon: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3.200 3 14.800 0 18M12 3c-3 3.200-3 14.800 0 18",
-    title: "Browse for me",
-    about: "VISION opens a browser, finds what you asked for and always checks with you before ordering.",
-    tries: ["Find the best biryani near me", "Search flights from Delhi to Mumbai"],
-  },
-  research: {
-    icon: "M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L21 21",
-    title: "Research with sources",
-    about: "Findings, how sure it is and the pages it read appear here.",
-    tries: ["Is it true that we only use ten percent of our brain?", "Research the latest news about electric cars"],
-  },
-  computer: {
-    icon: "M3 5h18v11H3zM8 20h8M12 16v4",
-    title: "Control this PC",
-    about: "Open apps, change settings and do small jobs on this computer. It asks before anything risky.",
-    tries: ["Open Notepad", "What apps are open right now?"],
-  },
-};
-const KIND_NAMES: Record<LogKind, string> = {
-  heard: "You said",
-  typed: "You typed",
-  file: "File",
-  route: "Sent to",
-  result: "Result",
-  reply: "Vision",
-  fault: "Problem",
-};
-/* Requests offered under the box on the home screen. */
-const TRIES = ["What can you do?", "Latest AI news", "Build a coffee shop website", "Add captions to my video"];
-
-/* The sections in the left menu. Each icon is one SVG path on a 24 by 24 grid. */
-type View = "overview" | "results" | "data" | "memory" | "agents" | "settings" | "about";
-const VIEWS: { id: View; name: string; about: string; icon: string }[] = [
-  { id: "overview", name: "Home", about: "", icon: "M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" },
-  {
-    id: "results",
-    name: "Explore",
-    about: "Answers, evidence, website previews, video edits, research and what the browser and computer agents did.",
-    icon: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.500 8.500l-2 5-5 2 2-5z",
-  },
-  {
-    id: "data",
-    name: "Analytics",
-    about: "Upload a CSV, Excel or JSON file, then ask questions about it.",
-    icon: "M4 20V11M10 20V5M16 20v-6M22 20H2M15 5h5v5M20 5l-6 6",
-  },
-  {
-    id: "memory",
-    name: "Memory",
-    about: "Everything that was said and done in this session, in order.",
-    icon: "M8 8h8v8H8zM10 3v5M14 3v5M10 16v5M14 16v5M3 10h5M3 14h5M16 10h5M16 14h5",
-  },
-  {
-    id: "agents",
-    name: "Tools",
-    about: "The agents VISION can hand a request to, and calls through your phone.",
-    icon: "M14.500 6.500a4 4 0 0 0-5.300 5.300L3 18l3 3 6.200-6.200a4 4 0 0 0 5.300-5.300L15 12l-2.500-.5L12 9z",
-  },
-  {
-    id: "settings",
-    name: "Settings",
-    about: "Your name, voice, wake word, sounds and the connection to the backend.",
-    icon: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19 12c0-.4 0-.9-.1-1.300l2-1.500-2-3.400-2.300.9c-.7-.5-1.400-1-2.200-1.300L14 3h-4l-.4 2.400c-.8.3-1.500.8-2.200 1.300l-2.300-.9-2 3.400 2 1.500c-.1.9-.1 1.700 0 2.600l-2 1.500 2 3.400 2.300-.9c.7.5 1.400 1 2.200 1.300L10 21h4l.4-2.400c.8-.3 1.500-.8 2.200-1.300l2.300.9 2-3.400-2-1.500c.1-.4.1-.9.1-1.300z",
-  },
-  {
-    id: "about",
-    name: "About",
-    about: "What this console is and what it can do.",
-    icon: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.500v.5",
-  },
-];
-const VERSION = "1.0.0";
-/* The four rings of the system monitor. */
-const GAUGES = [
-  { id: "cpu", name: "CPU", colour: "#2aa9ff" },
-  { id: "ram", name: "RAM", colour: "#8b5cf6" },
-  { id: "gpu", name: "GPU", colour: "#22e58b" },
-  { id: "disk", name: "Disk", colour: "#ff9a2e" },
-] as const;
-interface SystemLoad {
-  cpu: number;
-  ram: number;
-  gpu: number | null;
-  disk: number;
-}
-/* Shortcuts on the home screen: each opens a section or starts a request in the box. */
-const QUICK: { id: QuickId; name: string; view?: View; draft?: string }[] = [
-  { id: "search", name: "Search Web", draft: "Search the web for " },
-  { id: "data", name: "Analyze Data", view: "data" },
-  { id: "tool", name: "Run Tool", view: "agents" },
-  { id: "files", name: "Open Files", draft: "Open the folder " },
-];
-/* The two newest things VISION learned, shown on the home screen. */
-const FEATURES: { tab: "video" | "site"; name: string; about: string }[] = [
-  { tab: "video", name: "Video Editor", about: "Trim · Captions · Reels" },
-  { tab: "site", name: "Website Builder", about: "Build · Clone · Edit" },
-];
-const SOURCE_USE = { cited: "Cited", read: "Read", found: "Found" } as const;
-type LogKind = "heard" | "typed" | "file" | "route" | "result" | "reply" | "fault";
-interface LogEntry {
-  id: number;
-  at: Date;
-  kind: LogKind;
-  text: string;
-}
-interface Link {
-  online: boolean | null;
-  ms: number | null;
-  model?: string;
-}
-
-const clockTime = new Intl.DateTimeFormat(undefined, {
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-});
-const longDate = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "2-digit", year: "numeric" });
-/* The short name of this machine's time zone, such as IST. */
-const ZONE =
-  new Intl.DateTimeFormat("en-IN", { timeZoneName: "short" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")
-    ?.value ?? "";
-/** "5s ago", "3m ago", "2h ago". */
-function ago(at: Date, now: Date): string {
-  const seconds = Math.max(0, Math.round((now.getTime() - at.getTime()) / 1000));
-  if (seconds < 60) return `${seconds}s ago`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  return `${Math.floor(seconds / 3600)}h ago`;
-}
-/* The mark in the top bar: rings and spokes around a bright centre. */
-function Emblem({ size }: { size: number }) {
-  return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 48 48" fill="none" stroke="currentColor">
-      <circle cx="24" cy="24" r="22" strokeWidth="1.500" opacity="0.9" />
-      <circle cx="24" cy="24" r="15" strokeWidth="4" strokeDasharray="7.850 3.930" opacity="0.95" />
-      <circle cx="24" cy="24" r="8" strokeWidth="1.500" />
-      <circle cx="24" cy="24" r="4" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-
-/* The console's look changed to the wave. The first time this version opens, start on the
-   Wave theme with the colour flow off, whatever was saved before; after that, saved choices hold. */
-const NEW_LOOK = (() => {
-  try {
-    if (window.localStorage.getItem("vision-console-look") === "wave") return false;
-    window.localStorage.setItem("vision-console-look", "wave");
-  } catch {
-    /* storage can be unavailable; the defaults below already give the new look */
-  }
-  return true;
-})();
-
-function savedTheme(): ThemeId {
-  if (NEW_LOOK) return "wave";
-  try {
-    const saved = window.localStorage.getItem("vision-console-theme");
-    if (THEMES.some((t) => t.id === saved)) return saved as ThemeId;
-  } catch {
-    /* storage can be unavailable; the default theme is fine */
-  }
-  return "wave";
-}
-
-/* ---------- Small pieces ---------- */
-
-/* Text that writes itself out, as if being transmitted. Screen readers get it whole. */
-function Typed({ text }: { text: string }) {
-  const [shown, setShown] = useState(text.length);
-  useEffect(() => {
-    if (!text || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setShown(text.length);
-      return;
-    }
-    setShown(0);
-    const step = Math.max(1, Math.ceil(text.length / 70));
-    const timer = window.setInterval(() => {
-      setShown((n) => {
-        if (n + step >= text.length) window.clearInterval(timer);
-        return Math.min(text.length, n + step);
-      });
-    }, 22);
-    return () => window.clearInterval(timer);
-  }, [text]);
-  return (
-    <>
-      <span aria-hidden="true">
-        {text.slice(0, shown)}
-        {shown < text.length && <span className="hud-caret" />}
-      </span>
-      <span className="hud-sr">{text}</span>
-    </>
-  );
-}
-
-function DataTable({ table, caption }: { table: Table; caption: string }) {
-  return (
-    <figure className="hud-figure">
-      <div className="hud-scroll" tabIndex={0} role="region" aria-label={caption}>
-        <table className="hud-table">
-          <thead>
-            <tr>
-              {table.columns.map((column) => (
-                <th key={column} scope="col">
-                  {column}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {table.rows.map((row, r) => (
-              <tr key={r}>
-                {row.map((cell, c) => (
-                  <td key={c} className={typeof cell === "number" ? "is-num" : undefined}>
-                    {cell === null ? "" : typeof cell === "number" ? number.format(cell) : String(cell)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <figcaption>
-        {caption}
-        {table.total > table.rows.length ? `, first ${table.rows.length} of ${table.total} rows` : ""}
-      </figcaption>
-    </figure>
-  );
-}
-
-/*
- * A ranked bar chart for a result with one label column and one number column.
- * Drawn only when that is what the result is; every value is also in the table below.
- */
-function Bars({ table }: { table: Table }) {
-  const chart = useMemo(() => {
-    if (table.rows.length < 2 || table.rows.length > 40) return null;
-    const isNumber = (c: number) =>
-      table.columns[c] !== "source_row" &&
-      table.rows.every((row) => row[c] === null || typeof row[c] === "number") &&
-      table.rows.some((row) => typeof row[c] === "number");
-    const valueCol = table.columns.findIndex((_, c) => isNumber(c));
-    const labelCol = table.columns.findIndex(
-      (name, c) => c !== valueCol && name !== "source_row" && !isNumber(c),
-    );
-    if (valueCol < 0 || labelCol < 0) return null;
-    const rows = table.rows.slice(0, 12).map((row) => ({
-      label: String(row[labelCol] ?? "(empty)"),
-      value: (row[valueCol] as number | null) ?? 0,
-    }));
-    const max = Math.max(...rows.map((r) => r.value));
-    if (max <= 0 || rows.some((r) => r.value < 0)) return null;
-    return { rows, max, value: table.columns[valueCol], label: table.columns[labelCol] };
-  }, [table]);
-
-  if (!chart) return null;
-  const top = chart.rows.findIndex((r) => r.value === chart.max);
-  return (
-    <figure className="hud-figure">
-      <ul className="hud-bars">
-        {chart.rows.map((row, i) => (
-          <li
-            key={row.label + i}
-            className={i === top ? "is-top" : undefined}
-            tabIndex={0}
-            title={`${row.label}: ${number.format(row.value)}`}
-          >
-            <span className="hud-bar-label">{row.label}</span>
-            <span className="hud-bar-track">
-              <span>
-                <span
-                  className="hud-bar"
-                  style={{ width: `${(row.value / chart.max) * 100}%`, animationDelay: `${i * 70}ms` }}
-                />
-              </span>
-              <span className="hud-bar-value">{number.format(row.value)}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-      <figcaption>
-        {chart.value} by {chart.label}
-        {table.rows.length > chart.rows.length ? `, first ${chart.rows.length} rows` : ""}. Hover a
-        bar for its value.
-      </figcaption>
-    </figure>
-  );
-}
+import type { DragEvent, FormEvent, CSSProperties } from "react";
+import { AGENTS, pickAgent } from "../lib/agents";
+import { sayAloud, stopSpeaking, translateText } from "../lib/speech";
+import { useVoice } from "../hooks/useVoice";
+import { useWake } from "../hooks/useWake";
+import type { Heard } from "../hooks/useVoice";
+import { Signal } from "../components/Signal";
+import * as sfx from "../lib/sfx";
+import type { Phase } from "../components/Globe";
+import { Suit } from "../components/Suit";
+import { FeatureArt, QuickIcon } from "../components/Icons";
+import { Core } from "../components/Globe";
+import { CodeView, LiveFrame, pageIn, useLive, writingWhat, PreviewPanel } from "../components/Preview";
+import { AppPicker, BrowserScreen, ScreenAddress, useScreen } from "../components/BrowserScreen";
+import { getJson, ping, postJson, readReference, uploadFile, uploadVideo } from "../lib/api";
+import type { PhoneState, VideoReply, VideoState } from "../lib/api";
+import type { Answer, BrowseReply, ChatReply, Dataset, Reference, Research, Site, SiteReply } from "../lib/api";
+import "../styles/hud.css";
+import "../styles/dash.css";
+import "../styles/deck.css";
+import { CONNECTED, WORKERS, THEMES, FLOW_EVERY, CALL_REQUEST, SAID_YES, WHATSAPP, PROCS, waQuestion, waName, WA_WHO, ONLY_YES, quickCall, SAID_NO, SPEECH_LANGS, STAGES, TABS, TAB_NAMES, TAB_INFO, KIND_NAMES, TRIES, VIEWS, VERSION, GAUGES, QUICK, FEATURES, SOURCE_USE } from "./config";
+import type { Worker, ThemeId, Proc, WhatsAppAsk, Tab, View, SystemLoad, LogKind, LogEntry, Link } from "./config";
+import { Emblem, number, NEW_LOOK, savedTheme, Typed, DataTable, Bars, Clock, Ago, clockTime } from "../components/parts";
 
 /* ---------- The console ---------- */
 
@@ -414,7 +32,7 @@ export interface HudProps {
 
 export default function Hud({ lang }: HudProps) {
   const [theme, setTheme] = useState<ThemeId>(savedTheme);
-  const [phase, setPhase] = useState<OrbPhase>("idle");
+  const [phase, setPhase] = useState<Phase>("idle");
   const [stage, setStage] = useState(-1);
   const [activeAgent, setActiveAgent] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -480,6 +98,14 @@ export default function Hud({ lang }: HudProps) {
   /* Phone: whether calls can be made, the contacts, and a call waiting for a yes or no. */
   const [phone, setPhone] = useState<PhoneState | null>(null);
   const [callAsk, setCallAsk] = useState<{ name: string; number: string } | null>(null);
+  /* A WhatsApp message or call waiting for a yes, or (text empty) for the words to send. */
+  const [waAsk, setWaAsk] = useState<WhatsAppAsk | null>(null);
+  /* The process the last request went to. While it is set, the request box carries on
+     with it; the X beside its name lets go of it. */
+  const [follow, setFollow] = useState<Proc | null>(null);
+  /* The process the request box is attached to right now (see `current` further down). A
+     ref, so run() reads the latest without being remade. */
+  const inHand = useRef<Proc | null>(null);
   const [contactName, setContactName] = useState("");
   const [contactNumber, setContactNumber] = useState("");
   /* Browser and computer agents: the last reply of each, and what each has done so far. */
@@ -507,7 +133,6 @@ export default function Hud({ lang }: HudProps) {
   const [log, setLog] = useState<LogEntry[]>([]);
   const [link, setLink] = useState<Link>({ online: null, ms: null });
   const [language, setLanguage] = useState("");
-  const [now, setNow] = useState(() => new Date());
 
   const rootRef = useRef<HTMLDivElement>(null);
   const levelRef = useRef(0);
@@ -517,7 +142,7 @@ export default function Hud({ lang }: HudProps) {
   const runId = useRef(0);
   const chatId = useRef<string | null>(null); // keeps general questions in one conversation
   const logId = useRef(0);
-  const phaseRef = useRef<OrbPhase>("idle");
+  const phaseRef = useRef<Phase>("idle");
   useEffect(() => {
     phaseRef.current = phase;
   }, [phase]);
@@ -587,7 +212,7 @@ export default function Hud({ lang }: HudProps) {
       /* not saved; nothing else to do */
     }
   }, [sound]);
-  const soundPhase = useRef<OrbPhase>("idle");
+  const soundPhase = useRef<Phase>("idle");
   useEffect(() => {
     const from = soundPhase.current;
     soundPhase.current = phase;
@@ -608,7 +233,8 @@ export default function Hud({ lang }: HudProps) {
     const check = async () => {
       try {
         const next = await getJson<PhoneState>("/api/phone");
-        if (!stopped) setPhone(next);
+        // The same answer as last time is the usual case: nothing to redraw then.
+        if (!stopped) setPhone((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       } catch {
         if (!stopped) setPhone(null);
       }
@@ -643,24 +269,24 @@ export default function Hud({ lang }: HudProps) {
     };
   }, [view]);
 
-  /* Clock, and a health check of the backend every five seconds. */
+  /* A health check of the backend every five seconds. */
   useEffect(() => {
-    const tick = window.setInterval(() => setNow(new Date()), 1000);
     let stopped = false;
     const check = async () => {
       const result = await ping();
       if (stopped) return;
-      setLink((prev) =>
-        result
-          ? { online: true, ms: result.ms, model: result.model ?? prev.model }
-          : { ...prev, online: false, ms: null },
-      );
+      setLink((prev) => {
+        if (!result) return prev.online === false ? prev : { ...prev, online: false, ms: null };
+        const model = result.model ?? prev.model;
+        // Nothing to redraw for a change of a few milliseconds.
+        if (prev.online && prev.model === model && prev.ms !== null && Math.abs(prev.ms - result.ms) < 5) return prev;
+        return { online: true, ms: result.ms, model };
+      });
     };
     void check();
     const poll = window.setInterval(check, 5000);
     return () => {
       stopped = true;
-      window.clearInterval(tick);
       window.clearInterval(poll);
     };
   }, []);
@@ -675,6 +301,7 @@ export default function Hud({ lang }: HudProps) {
       try {
         const next = await uploadFile(file);
         setDataset(next);
+        setFollow("data"); // the request box now asks about this file
         setAnswer(null);
         setTab("answer");
         note("file", `${file.name}: ${next.rows} rows, ${next.columns.length} columns`);
@@ -699,6 +326,7 @@ export default function Hud({ lang }: HudProps) {
         const next = await uploadVideo(file, video?.session_id ?? null, setVideoSent, liveId);
         const added = next.extras.length > (video?.extras.length ?? 0);
         setVideo(next);
+        setFollow("video"); // the request box now edits this clip
         setVideoAsk(null);
         note("file", added ? `${file.name}: ready to join on` : `${file.name}: ${next.video?.seconds.toFixed(1)} s of video`);
       } catch (e) {
@@ -728,12 +356,12 @@ export default function Hud({ lang }: HudProps) {
 
   /* Every spoken or typed request runs through here. */
   const run = useCallback(
-    async (text: string, heard?: Heard, image?: Reference) => {
+    async (text: string, heard?: Heard, image?: Reference, via?: Proc | "new") => {
       const id = ++runId.current;
       stopSpeaking();
-      const english = heard?.english || text; // agents work in English
+      let english = heard?.english || text; // agents work in English
       const spoken = heard?.language ?? "en";
-      const agent = pickAgent(english);
+      let agent = pickAgent(english);
 
       setQuery(text);
       setReply("");
@@ -742,36 +370,90 @@ export default function Hud({ lang }: HudProps) {
       setStage(0);
       note(heard ? "heard" : "typed", spoken === "en" ? text : `${text} (${spoken})`);
 
+      // With a process attached to the request box, everything said or typed carries on
+      // with that process. With none (at the start, or after its X), the request goes to
+      // whichever agent suits it.
+      const proc: Proc | null = via === "new" ? null : (via ?? inHand.current);
+      if (!proc) {
+        // what an earlier process was waiting for is dropped
+        setSiteAsk(null);
+        setVideoAsk(null);
+        setCallAsk(null);
+        setWaAsk(null);
+      }
+
       // Route: which agent takes it
-      let target: "none" | "site" | "data" | "chat" | "work" | "phone" | "video";
+      let target: "none" | "site" | "data" | "chat" | "work" | "phone" | "video" | "whatsapp";
       let worker: Worker = "browser";
-      const openTab: Worker | null = tab === "browser" || tab === "computer" ? tab : null;
-      const callWho = CALL_REQUEST.exec(english)?.[1];
-      // A yes or no to "Call Rahul?", or a new request to call someone.
-      if (callAsk || callWho) target = "phone";
-      // An answer to the builder's question, or a new reference image, goes back to the builder.
-      else if (siteAsk || image) target = "site";
-      // An answer to the video editor's question goes back to it.
-      else if (videoAsk) target = "video";
-      // So does an answer to the browser agent, and a follow-up while its tab is open.
-      else if (works.browser?.waiting || works.computer?.waiting) {
+      // A new request is first read as a whole by a model: it puts the spelling right and says
+      // which agent it is for ("whassupp video call mom" is WhatsApp, not the video editor).
+      // When that fails or is slow, the keyword rules below decide as they always did.
+      let sortedTo: string | null = null;
+      let sortedWho = "";
+      type WaPlan = WhatsAppAsk & { installed: boolean; question: string | null };
+      let waPlan: WaPlan | null = null; // the plan for a WhatsApp call, when it came with the reading
+      // A call said plainly ("whatsapp call Mom", "call Rahul") is read here at once, without the model.
+      const quick = !proc && !image ? quickCall(english) : null;
+      if (quick) {
+        sortedTo = quick.whatsapp ? "whatsapp" : "phone";
+        sortedWho = quick.who;
+        agent = null;
+        if (quick.whatsapp) {
+          try {
+            waPlan = await postJson<WaPlan>("/api/whatsapp/who", { action: quick.video ? "video" : "call", who: quick.who });
+          } catch {
+            /* the plan is asked for below */
+          }
+          if (id !== runId.current) return;
+        }
+      } else if (!proc && !image) {
+        try {
+          const r = await Promise.race([
+            postJson<{ agent: string; text: string; who: string; plan?: WaPlan }>("/api/route", { text: english }),
+            new Promise<null>((done) => window.setTimeout(() => done(null), 4000)),
+          ]);
+          if (id !== runId.current) return;
+          if (r) {
+            sortedTo = r.agent;
+            sortedWho = r.who;
+            waPlan = r.plan ?? null;
+            english = r.text || english;
+            agent = sortedTo === "chat" || sortedTo === "whatsapp" || sortedTo === "phone" ? null : (AGENTS.find((a) => a.id === sortedTo) ?? null);
+          }
+        } catch {
+          /* the keyword rules take it */
+        }
+      }
+      const callWho =
+        sortedTo === "phone"
+          ? sortedWho || (CALL_REQUEST.exec(english)?.[1] ?? english)
+          : sortedTo ? undefined : CALL_REQUEST.exec(english)?.[1];
+      const onWhatsApp = sortedTo ? sortedTo === "whatsapp" : WHATSAPP.test(english);
+      if (proc === "whatsapp" || proc === "phone" || proc === "site" || proc === "video" || proc === "data") {
+        // "call Rahul on WhatsApp" said in the phone pop-up is still a WhatsApp request
+        target = proc === "phone" && onWhatsApp ? "whatsapp" : proc;
+      }
+      // WhatsApp first: "call Rahul on WhatsApp" is not a phone call, and it is not a job for the
+      // browser or computer agent either, even while the box is still attached to one of them.
+      else if (onWhatsApp) target = "whatsapp";
+      else if (proc === "browser" || proc === "computer") {
         target = "work";
-        worker = works.computer?.waiting ? "computer" : "browser";
-      } else if (agent?.id === "browser" || agent?.id === "computer") {
+        worker = proc;
+      }
+      else if (callWho) target = "phone";
+      else if (image) target = "site";
+      else if (agent?.id === "browser" || agent?.id === "computer") {
         target = "work";
         worker = agent.id;
-      } else if (!agent && openTab && works[openTab]) {
-        target = "work";
-        worker = openTab;
-      }
-      else if (agent?.id === "research") target = "chat"; // handled below, straight to research
-      // A video request, or a follow-up ("now make it faster") while the Video tab is open.
-      else if (agent?.id === "video" || (!agent && tab === "video" && video?.video)) target = "video";
+      } else if (agent?.id === "research") target = "chat"; // handled below, straight to research
+      else if (agent?.id === "video") target = "video";
       else if (agent && !CONNECTED.has(agent.id)) target = "none";
-      else if (agent?.id === "website" || (agent?.id !== "analytics" && tab === "site" && site))
-        target = "site";
-      else if (dataset || agent?.id === "analytics") target = "data";
+      else if (agent?.id === "website") target = "site";
+      else if (agent?.id === "analytics") target = "data";
       else target = "chat";
+      // Where the request ended up, for its pop-up. Chat can hand over to an agent later.
+      let landed: Proc | null =
+        target === "work" ? worker : target === "site" || target === "video" || target === "data" ? target : null;
       const routed =
         target === "site"
           ? "website"
@@ -781,7 +463,7 @@ export default function Hud({ lang }: HudProps) {
             ? "analytics"
             : target === "work"
               ? worker
-              : target === "phone"
+              : target === "phone" || target === "whatsapp"
                 ? null
                 : (agent?.id ?? null);
       setActiveAgent(routed);
@@ -791,6 +473,8 @@ export default function Hud({ lang }: HudProps) {
           ? "General question"
           : target === "phone"
             ? "Phone"
+            : target === "whatsapp"
+              ? "WhatsApp"
             : `${AGENTS.find((a) => a.id === routed)?.name} agent`,
       );
 
@@ -798,22 +482,129 @@ export default function Hud({ lang }: HudProps) {
       const dispatch = async (to: Worker): Promise<string | null> => {
         const sessionId = works[to]?.session_id ?? crypto.randomUUID().replace(/-/g, "");
         working.current = { worker: to, id: sessionId };
+        if (to === "browser") {
+          setSideKind("browser"); // its page shows in the preview panel
+          setSideOpen(true);
+          setView("results");
+        }
         setTab(to);
         setActiveAgent(to);
         const next = await postJson<BrowseReply>(WORKERS[to].url, { message: english, session_id: sessionId });
         working.current = null;
         if (id !== runId.current) return null;
         setWorks((all) => ({ ...all, [to]: next }));
+        if (to === "computer" && next.window) {
+          setSideKind("app"); // the app it opened shows in the preview panel
+          setSideOpen(true);
+        }
         setWorkSteps((all) => ({ ...all, [to]: [...all[to], ...next.steps].slice(-80) }));
         next.steps.forEach((step) => note("result", step));
         return next.reply;
+      };
+
+      /* Send the message or start the call. When WhatsApp has the person under a longer name,
+         or not at all, nothing is done and the question about the person is put instead.
+         Null: this request was overtaken by a newer one. */
+      const waDo = async (ask: WhatsAppAsk): Promise<string | null> => {
+        setWaAsk(null);
+        const done = await postJson<{ message: string; ask?: { closest: string } }>(
+          ask.action === "message" ? "/api/whatsapp/send" : "/api/whatsapp/call",
+          { number: ask.number, name: ask.number ? "" : ask.name, text: ask.text, video: ask.action === "video" },
+        );
+        if (id !== runId.current) return null;
+        if (done.ask?.closest) {
+          // a longer name on WhatsApp: offer that one, a yes away
+          const next = { ...ask, name: done.ask.closest, number: "" };
+          setWaAsk(next);
+          return `${done.message} ${waQuestion(next)}`;
+        }
+        if (done.ask) {
+          // not found: what is said next is taken as the name, for the same request
+          setWaAsk({ ...ask, name: "", number: "", needName: true });
+          return done.message;
+        }
+        note("result", `WhatsApp ${ask.action === "message" ? "message to" : "call to"} ${ask.name || ask.number}`);
+        return done.message;
       };
 
       // Run
       setStage(1);
       let out: string;
       try {
-        if (target === "phone" && callAsk && !callWho) {
+        if (target === "whatsapp" && waAsk && !onWhatsApp) {
+          const cancel = /^\s*(cancel|never ?mind|no|stop|leave it)\W*$/i.test(english);
+          // A name given as the answer (to "Who?", or instead of yes or no): the same request, for them.
+          const forName = async (): Promise<string | null> => {
+            const next = { ...waAsk, name: waName(text), number: "", needName: false };
+            if (next.action !== "message") return waDo(next); // a call was asked for: make it
+            setWaAsk(next);
+            return next.text ? waQuestion(next) : `What should I say to ${next.name}?`;
+          };
+          if (waAsk.needName) {
+            if (cancel || !waName(text)) {
+              setWaAsk(null);
+              out = "Okay, leaving it.";
+            } else {
+              const did = await forName();
+              if (did === null) return;
+              out = did;
+            }
+          } else if (waAsk.action === "message" && !waAsk.text) {
+            // These are the words to send. Nothing goes until the user says yes to them.
+            if (/^\s*(cancel|never ?mind|no|stop|leave it)\W*$/i.test(english)) {
+              setWaAsk(null);
+              out = "Okay, no message.";
+            } else {
+              const next = { ...waAsk, text: text.trim() };
+              setWaAsk(next);
+              out = waQuestion(next);
+            }
+          } else {
+            // The answer to "Send this to Rahul?" or "Start a WhatsApp call?". Only a clear yes does it.
+            if (ONLY_YES.test(english)) {
+              const did = await waDo(waAsk);
+              if (did === null) return;
+              out = did;
+            } else if (cancel || SAID_NO.test(english) || !waName(text)) {
+              setWaAsk(null);
+              out = waAsk.action === "message" ? "Okay, I will not send it." : "Okay, I will not call.";
+            } else {
+              // neither yes nor no: a different name for the same request
+              const did = await forName();
+              if (did === null) return;
+              out = did;
+            }
+          }
+        } else if (target === "whatsapp") {
+          setCallAsk(null);
+          const plan =
+            waPlan ??
+            (await postJson<WhatsAppAsk & { installed: boolean; question: string | null }>("/api/whatsapp/plan", {
+              text: english,
+              original: text,
+            }));
+          if (id !== runId.current) return;
+          if (!plan.installed) {
+            setWaAsk(null);
+            out = "WhatsApp is not installed on this PC. Get it from the Microsoft Store and sign in.";
+          } else if (plan.question) {
+            // no one was named: the answer is taken as the name, for this same request
+            setWaAsk({ action: plan.action, name: "", number: "", text: plan.text, needName: true });
+            out = WA_WHO;
+          } else {
+            const ask = { action: plan.action, name: plan.name, number: plan.number, text: plan.text };
+            if (ask.action !== "message") {
+              // "call Rahul on WhatsApp" is the go-ahead: no yes or no. It only stops to ask when
+              // WhatsApp does not have that exact name.
+              const did = await waDo(ask);
+              if (did === null) return;
+              out = did;
+            } else {
+              setWaAsk(ask);
+              out = ask.text ? waQuestion(ask) : `What should I say to ${ask.name || ask.number}?`;
+            }
+          }
+        } else if (target === "phone" && callAsk && !callWho) {
           // The answer to "Call Rahul on 98...?". Only a clear yes starts the call.
           setCallAsk(null);
           if (SAID_YES.test(english) && !SAID_NO.test(english)) {
@@ -833,9 +624,17 @@ export default function Hud({ lang }: HudProps) {
           if (!who.ready) {
             setCallAsk(null);
             out = `I cannot call yet. ${who.message}`;
-          } else {
+          } else if (!who.name) {
+            // a bare number, which may have been misheard: read back before it is dialled
             setCallAsk({ name: who.name, number: who.number });
-            out = who.name ? `Call ${who.name} on ${who.number}?` : `Call ${who.number}?`;
+            out = `Call ${who.number}?`;
+          } else {
+            // "call Rahul" is the go-ahead: the contact was found, so the call is made
+            setCallAsk(null);
+            const started = await postJson<{ message: string }>("/api/phone/call", { number: who.number });
+            if (id !== runId.current) return;
+            out = started.message;
+            note("result", `Calling ${who.name || who.number}`);
           }
         } else if (target === "none") {
           out = `The ${agent?.name} agent is not connected yet.`;
@@ -928,6 +727,7 @@ export default function Hud({ lang }: HudProps) {
           if (chat.handoff) {
             // It is something to do, not to answer: pass it on to the agent that does it.
             note("route", `${AGENTS.find((a) => a.id === chat.handoff)?.name} agent`);
+            landed = chat.handoff;
             const said = await dispatch(chat.handoff);
             if (said === null) return;
             out = said;
@@ -949,6 +749,9 @@ export default function Hud({ lang }: HudProps) {
         out = e instanceof Error ? e.message : "Something went wrong.";
         note("fault", out);
       }
+
+      // The request box stays attached to this process until its X is pressed.
+      if (landed) setFollow(landed);
 
       // Reply, in the language the request was spoken in
       setStage(2);
@@ -974,7 +777,7 @@ export default function Hud({ lang }: HudProps) {
         },
       });
     },
-    [dataset, site, siteId, siteAsk, reference, works, callAsk, tab, speak, note, setLevel, video, videoAsk],
+    [dataset, site, siteId, siteAsk, reference, works, callAsk, waAsk, speak, note, setLevel, video, videoAsk],
   );
 
   /* A reference image for the website builder. If the builder is waiting for one, it builds
@@ -988,7 +791,7 @@ export default function Hud({ lang }: HudProps) {
         setTab("site");
         note("file", `Reference image: ${file.name}`);
         if (siteAsk && phaseRef.current !== "working") {
-          void run("Use the attached image as the reference.", undefined, next);
+          void run("Use the attached image as the reference.", undefined, next, "site");
         }
       } catch (e) {
         note("fault", e instanceof Error ? e.message : "That image could not be read.");
@@ -1201,12 +1004,119 @@ export default function Hud({ lang }: HudProps) {
     };
   }, [begin, end, cancel]);
 
+  /* Whichever process is waiting for the user, as one thing to show in a pop-up: who is
+     asking, what, and how it can be answered. The first one that applies wins. */
+  const asking: {
+    proc: Proc;
+    text: string;
+    detail?: string;
+    hint?: string;
+    yes?: { label: string; say: string };
+    no?: { label: string; act: () => void };
+    image?: boolean;
+  } | null = waAsk
+    ? waAsk.needName
+      ? { proc: "whatsapp", text: WA_WHO, no: { label: "Cancel", act: () => setWaAsk(null) } }
+      : waAsk.action === "message" && !waAsk.text
+      ? { proc: "whatsapp", text: `What should I say to ${waAsk.name || waAsk.number}?`, no: { label: "Cancel", act: () => setWaAsk(null) } }
+      : {
+          proc: "whatsapp",
+          text: waQuestion(waAsk),
+          yes: { label: waAsk.action === "message" ? "Yes, send" : "Yes, call", say: "Yes" },
+          no: { label: "No", act: () => void run("No", undefined, undefined, "whatsapp") },
+        }
+    : callAsk
+      ? {
+          proc: "phone",
+          text: `Call ${callAsk.name ? `${callAsk.name} on ${callAsk.number}` : callAsk.number}?`,
+          yes: { label: "Yes, call", say: "Yes" },
+          no: { label: "No", act: () => void run("No", undefined, undefined, "phone") },
+        }
+      : (follow === "browser" || follow === "computer") && works[follow]?.waiting
+        ? (() => {
+            const w = follow;
+            const work = works[w]!;
+            const confirm = work.waiting === "confirm";
+            return {
+              proc: w as Proc,
+              text: work.reply,
+              detail: confirm ? work.detail || undefined : undefined,
+              hint: !confirm && w === "browser" ? "If it asked you to log in or pay, do that yourself on the page in the preview panel first, then answer here." : undefined,
+              yes: confirm ? { label: WORKERS[w].yes, say: WORKERS[w].yesSay } : undefined,
+              no: confirm ? { label: WORKERS[w].no, act: () => void run(WORKERS[w].noSay, undefined, undefined, w) } : undefined,
+            };
+          })()
+        : siteAsk
+          ? { proc: "site", text: siteAsk, image: true }
+          : videoAsk
+            ? { proc: "video", text: videoAsk }
+            : null;
+  /* The process the pop-up is for: the one asking, else the one the last request went to. */
+  const current: Proc | null = asking?.proc ?? follow;
+  inHand.current = current;
+  const letGo = () => {
+    setFollow(null);
+    setSiteAsk(null);
+    setVideoAsk(null);
+    setCallAsk(null);
+    setWaAsk(null);
+  };
+  /* Sits on top of the request box: which process the box is attached to, its question if
+     it has one, and the X that lets go of it. There is one box; this says where it goes. */
+  const contextEl = current && (
+    <div className={`deck-ctx${asking ? " is-asking" : ""}`} style={{ "--ask": PROCS[current].colour } as CSSProperties} role={asking ? "status" : undefined}>
+      <div className="deck-ctx-head">
+        <p className="deck-ctx-who">
+          <i aria-hidden="true" />
+          {asking ? `${PROCS[current].name} is asking` : `Continuing with the ${PROCS[current].name}`}
+        </p>
+        <button
+          type="button"
+          className="deck-ctx-x"
+          aria-label={`Stop continuing with the ${PROCS[current].name}`}
+          title="Let go of this, so the next request can go to any agent"
+          onClick={letGo}
+        >
+          ×
+        </button>
+      </div>
+      {asking ? (
+        <>
+          <p className="deck-ctx-text hud-wrap">{asking.text}</p>
+          {asking.detail && <pre className="hud-sql">{asking.detail}</pre>}
+          {asking.hint && <p className="hud-hint">{asking.hint}</p>}
+          {(asking.yes || asking.no || asking.image) && (
+            <div className="deck-ctx-row">
+              {asking.yes && (
+                <button type="button" className="is-yes" disabled={phase === "working"} onClick={() => void run(asking.yes!.say, undefined, undefined, asking.proc)}>
+                  {asking.yes.label}
+                </button>
+              )}
+              {asking.no && (
+                <button type="button" disabled={phase === "working"} onClick={asking.no.act}>
+                  {asking.no.label}
+                </button>
+              )}
+              {asking.image && (
+                <button type="button" disabled={phase === "working"} onClick={() => imageInput.current?.click()}>
+                  Add a reference image
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="deck-ctx-note">What you say or type goes to it. Press × to ask any other agent.</p>
+      )}
+    </div>
+  );
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
     if (!text || phase === "working") return;
     setDraft("");
-    void run(text);
+    void run(text); // goes to the process attached to the box, or with none, to whichever agent suits it
   };
 
   /* Go to Results when there is something new there, and to Phone when a call is
@@ -1215,8 +1125,8 @@ export default function Hud({ lang }: HudProps) {
     if (answer || site || siteAsk || found || works.browser || works.computer || video) setView("results");
   }, [answer, site, siteAsk, found, works, video]);
   useEffect(() => {
-    if (callAsk) setView("agents");
-  }, [callAsk]);
+    if (callAsk || waAsk) setView("agents");
+  }, [callAsk, waAsk]);
 
   /* ---------- What the screen says ---------- */
 
@@ -1361,7 +1271,7 @@ export default function Hud({ lang }: HudProps) {
               className={activeAgent === agent.id ? "is-active" : undefined}
               disabled={phase === "working" || phase === "listening"}
               title={`Try: ${agent.sample}`}
-              onClick={() => void run(agent.sample)}
+              onClick={() => void run(agent.sample, undefined, undefined, "new")}
             >
               <span className="hud-pip" aria-hidden="true" />
               <span>{agent.name}</span>
@@ -1395,6 +1305,21 @@ export default function Hud({ lang }: HudProps) {
     research: Boolean(found),
     computer: Boolean(works.computer),
   };
+  /* The preview panel on the right: open or not, and how wide, so the page can make room. */
+  const [sideOpen, setSideOpen] = useState(true);
+  const [sideWidth, setSideWidth] = useState(0);
+  const [sideKind, setSideKind] = useState<"site" | "browser" | "app">("site");
+  useEffect(() => {
+    if (!building) return;
+    setSideKind("site"); // a new page always shows itself
+    setSideOpen(true);
+  }, [building]);
+  // The panel belongs to the Explore screen. The other screens keep their full width.
+  const showSite = view === "results" && sideKind === "site" && (site || building) && sideOpen;
+  const showBrowser = view === "results" && sideKind === "browser" && sideOpen;
+  const showApp = view === "results" && sideKind === "app" && sideOpen;
+  const { state: screen, act: screenAct } = useScreen(showBrowser);
+  const { state: appScreen, act: appAct, take: appTake } = useScreen(showApp, "/api/app");
   const siteViewTabs = (
     <div className="deck-view-tabs" role="group" aria-label="How to look at the site">
       {(["preview", "code"] as const).map((v) => (
@@ -1540,6 +1465,48 @@ export default function Hud({ lang }: HudProps) {
             </>
           ) : null)}
 
+        {tab === "browser" && (
+          <div className="deck-pv-note">
+            <p className="deck-view-status" role="status">
+              {showBrowser
+                ? "The browser is in the preview panel on the right. Click and type there yourself, or tell VISION what to do."
+                : "The browser can be shown in the preview panel."}
+            </p>
+            {!showBrowser && (
+              <button
+                type="button"
+                className="hud-button"
+                onClick={() => {
+                  setSideKind("browser");
+                  setSideOpen(true);
+                }}
+              >
+                Show the browser
+              </button>
+            )}
+          </div>
+        )}
+        {tab === "computer" && (
+          <div className="deck-pv-note">
+            <p className="deck-view-status" role="status">
+              {showApp
+                ? "The app is shown in the preview panel on the right. Click and type there, or tell VISION what to do."
+                : "An app that is open can be shown in the preview panel."}
+            </p>
+            {!showApp && (
+              <button
+                type="button"
+                className="hud-button"
+                onClick={() => {
+                  setSideKind("app");
+                  setSideOpen(true);
+                }}
+              >
+                Show an app
+              </button>
+            )}
+          </div>
+        )}
         {(tab === "browser" || tab === "computer") &&
           (works[tab] ? (
             <>
@@ -1565,7 +1532,7 @@ export default function Hud({ lang }: HudProps) {
                     type="button"
                     className="hud-button"
                     disabled={phase === "working"}
-                    onClick={() => void run(WORKERS[tab].yesSay)}
+                    onClick={() => void run(WORKERS[tab].yesSay, undefined, undefined, tab)}
                   >
                     {WORKERS[tab].yes}
                   </button>
@@ -1573,7 +1540,7 @@ export default function Hud({ lang }: HudProps) {
                     type="button"
                     className="hud-button is-quiet"
                     disabled={phase === "working"}
-                    onClick={() => void run(WORKERS[tab].noSay)}
+                    onClick={() => void run(WORKERS[tab].noSay, undefined, undefined, tab)}
                   >
                     {WORKERS[tab].no}
                   </button>
@@ -1582,7 +1549,7 @@ export default function Hud({ lang }: HudProps) {
               {works[tab].waiting === "question" && (
                 <p className="hud-hint">
                   Answer by voice or in the box below.
-                  {tab === "browser" ? " If it asked you to log in, do that in the browser window first." : ""}
+                  {tab === "browser" ? " If it asked you to log in, do that yourself on the page in the preview panel first." : ""}
                 </p>
               )}
               {workSteps[tab].length > 0 && (
@@ -1710,7 +1677,7 @@ export default function Hud({ lang }: HudProps) {
                   type="button"
                   className="hud-button is-quiet"
                   disabled={phase === "working" || phase === "listening"}
-                  onClick={() => void run("Undo the last edit")}
+                  onClick={() => void run("Undo the last edit", undefined, undefined, "video")}
                 >
                   Undo
                 </button>
@@ -1770,46 +1737,34 @@ export default function Hud({ lang }: HudProps) {
           </div>
         )}
 
-        {tab === "site" && building && (
-          <PreviewBox
-            lead={siteViewTabs}
-            status={
-              <p className="deck-view-status is-live" role="status">
-                <i aria-hidden="true" />
-                {live.mode === "write" ? writingWhat(pageIn(live.code)) : live.stage || "Starting"}
-                {live.mode === "write" && live.code.length > 0 && ` · ${(live.code.length / 1000).toFixed(1)} KB written`}
-                {live.mode !== "write" && live.percent !== null && ` · ${live.percent}%`}
-              </p>
-            }
-          >
-            <div className={`deck-stage${siteView === "preview" ? "" : " is-hidden"}`}>
-              <LiveFrame key={watching?.id} live={live} base={site?.html ?? null} title="Preview of the website while it is being made" />
-            </div>
-            {siteView === "code" && (
-              <CodeView code={live.code} growing />
+        {tab === "site" && (site || building) && (
+          <div className="deck-pv-note">
+            <p className={`deck-view-status${building ? " is-live" : ""}`} role="status">
+              {building && <i aria-hidden="true" />}
+              {building
+                ? "The page is being made. Watch it in the preview panel on the right."
+                : showSite
+                  ? "The page is open in the preview panel on the right."
+                  : "The page is not in the preview panel."}
+            </p>
+            {!showSite && (
+              <button
+                type="button"
+                className="hud-button"
+                onClick={() => {
+                  setSideKind("site");
+                  setSideOpen(true);
+                }}
+              >
+                Open the preview
+              </button>
             )}
-          </PreviewBox>
+          </div>
         )}
         {tab === "site" &&
           !building &&
           (site ? (
             <>
-              {/* sandbox without allow-same-origin: generated scripts cannot touch this page */}
-              <PreviewBox
-                lead={siteViewTabs}
-                status={<p className="deck-view-status">{(site.html.length / 1000).toFixed(site.html.length < 100_000 ? 1 : 0)} KB</p>}
-                extra={
-                  <button type="button" onClick={openInTab}>
-                    Open in new tab
-                  </button>
-                }
-              >
-                {siteView === "preview" ? (
-                  <iframe className="hud-frame" title="Preview of the generated website" sandbox="allow-scripts" srcDoc={site.html} />
-                ) : (
-                  <CodeView code={site.html} growing={false} />
-                )}
-              </PreviewBox>
               <div className="hud-row">
                 <button type="button" className="hud-button is-quiet" onClick={newSite}>
                   Start a new site
@@ -1900,16 +1855,37 @@ export default function Hud({ lang }: HudProps) {
         </div>
       </dl>
       {phone && <p className="hud-hint">{phone.message}</p>}
+      {waAsk && (
+        <div className="hud-ref hud-call">
+          <p className="hud-ask hud-wrap">
+            {waAsk.needName
+              ? WA_WHO
+              : waAsk.action === "message" && !waAsk.text
+                ? `What should I say to ${waAsk.name || waAsk.number}? Say or type it.`
+                : waQuestion(waAsk)}
+          </p>
+          <div className="hud-row">
+            {!waAsk.needName && (waAsk.action !== "message" || waAsk.text) && (
+              <button type="button" className="hud-button" disabled={phase === "working"} onClick={() => void run("Yes", undefined, undefined, "whatsapp")}>
+                {waAsk.action === "message" ? "Yes, send" : "Yes, call"}
+              </button>
+            )}
+            <button type="button" className="hud-button is-quiet" disabled={phase === "working"} onClick={() => setWaAsk(null)}>
+              {waAsk.needName || (waAsk.action === "message" && !waAsk.text) ? "Cancel" : "No"}
+            </button>
+          </div>
+        </div>
+      )}
       {callAsk && (
         <div className="hud-ref hud-call">
           <p className="hud-ask">
             Call {callAsk.name ? `${callAsk.name} on ${callAsk.number}` : callAsk.number}?
           </p>
           <div className="hud-row">
-            <button type="button" className="hud-button" disabled={phase === "working"} onClick={() => void run("Yes")}>
+            <button type="button" className="hud-button" disabled={phase === "working"} onClick={() => void run("Yes", undefined, undefined, "phone")}>
               Yes, call
             </button>
-            <button type="button" className="hud-button is-quiet" disabled={phase === "working"} onClick={() => void run("No")}>
+            <button type="button" className="hud-button is-quiet" disabled={phase === "working"} onClick={() => void run("No", undefined, undefined, "phone")}>
               No
             </button>
           </div>
@@ -1925,7 +1901,7 @@ export default function Hud({ lang }: HudProps) {
               <button
                 type="button"
                 disabled={phase === "working" || phase === "listening"}
-                onClick={() => void run(`Call ${name}`)}
+                onClick={() => void run(`Call ${name}`, undefined, undefined, "new")}
               >
                 Call
               </button>
@@ -2091,7 +2067,8 @@ export default function Hud({ lang }: HudProps) {
 
   return (
     <div
-      className="hud is-dash is-deck"
+      className={`hud is-dash is-deck${sideWidth ? " has-side" : ""}`}
+      style={sideWidth ? ({ "--side": `${sideWidth}px` } as CSSProperties) : undefined}
       data-theme={theme}
       data-view={view}
       data-phase={phase}
@@ -2126,6 +2103,120 @@ export default function Hud({ lang }: HudProps) {
         if (button && !button.hasAttribute("data-talk")) sfx.tick();
       }}
     >
+      {showBrowser && (
+        <PreviewPanel
+          label="The browser"
+          size={screen.image ? { width: screen.width, height: screen.height } : null}
+          plain={!screen.image}
+          onScreen={(d) => void screenAct({ kind: "size", ...d })}
+          lead={<ScreenAddress state={screen} act={screenAct} />}
+          onClose={() => setSideOpen(false)}
+          onWidth={setSideWidth}
+          status={
+            <p className={`deck-view-status${screen.busy ? " is-live" : ""}`} role="status">
+              {screen.busy && <i aria-hidden="true" />}
+              {screen.error
+                ? screen.error
+                : screen.busy
+                  ? "VISION is working on the page"
+                  : screen.image
+                    ? "Click, scroll and type on the page yourself, or say or type what you want done"
+                    : ""}
+            </p>
+          }
+          extra={
+            screen.open ? (
+              <button
+                type="button"
+                disabled={screen.busy}
+                title="The real browser window is kept off the screen while it shows here"
+                onClick={() => void screenAct({ kind: "window", show: screen.hidden })}
+              >
+                {screen.hidden ? "Show the real window" : "Hide the real window"}
+              </button>
+            ) : undefined
+          }
+        >
+          <BrowserScreen state={screen} act={screenAct} />
+        </PreviewPanel>
+      )}
+      {showApp && (
+        <PreviewPanel
+          label="An app window"
+          size={appScreen.image ? { width: appScreen.width, height: appScreen.height } : null}
+          plain={!appScreen.image}
+          onScreen={(d) => void appAct({ kind: "size", ...d })}
+          lead={<AppPicker current={appScreen.id} onPicked={appTake} />}
+          onClose={() => setSideOpen(false)}
+          onWidth={setSideWidth}
+          status={
+            <p className="deck-view-status" role="status">
+              {appScreen.error
+                ? appScreen.error
+                : appScreen.image
+                  ? "Click and type here as you would in the app itself. It stays in the background."
+                  : ""}
+            </p>
+          }
+          extra={
+            appScreen.open ? (
+              <>
+                <button type="button" title="Take the picture of the app again" onClick={() => void appAct({ kind: "refresh" })}>
+                  Refresh
+                </button>
+                <button type="button" onClick={() => void appAct({ kind: "window", show: true })}>
+                  Show the real window
+                </button>
+              </>
+            ) : undefined
+          }
+        >
+          <BrowserScreen state={appScreen} act={appAct} app />
+        </PreviewPanel>
+      )}
+      {showSite && (
+        <PreviewPanel
+          lead={siteViewTabs}
+          plain={siteView === "code"}
+          onClose={() => setSideOpen(false)}
+          onWidth={setSideWidth}
+          status={
+            building ? (
+              <p className="deck-view-status is-live" role="status">
+                <i aria-hidden="true" />
+                {live.mode === "write" ? writingWhat(pageIn(live.code)) : live.stage || "Starting"}
+                {live.mode === "write" && live.code.length > 0 && ` · ${(live.code.length / 1000).toFixed(1)} KB written`}
+                {live.mode !== "write" && live.percent !== null && ` · ${live.percent}%`}
+              </p>
+            ) : (
+              site && <p className="deck-view-status">{(site.html.length / 1000).toFixed(site.html.length < 100_000 ? 1 : 0)} KB</p>
+            )
+          }
+          extra={
+            site && !building ? (
+              <button type="button" onClick={openInTab}>
+                Open in new tab
+              </button>
+            ) : undefined
+          }
+        >
+          {building ? (
+            <>
+              <div className={`deck-stage${siteView === "preview" ? "" : " is-hidden"}`}>
+                <LiveFrame key={watching?.id} live={live} base={site?.html ?? null} title="Preview of the website while it is being made" />
+              </div>
+              {siteView === "code" && <CodeView code={live.code} growing />}
+            </>
+          ) : site ? (
+            /* sandbox without allow-same-origin: generated scripts cannot touch this page */
+            siteView === "preview" ? (
+              <iframe className="hud-frame" title="Preview of the generated website" sandbox="allow-scripts" srcDoc={site.html} />
+            ) : (
+              <CodeView code={site.html} growing={false} />
+            )
+          ) : null}
+        </PreviewPanel>
+      )}
       {dropping && (
         <div className="deck-drop" aria-hidden="true">
           <div>
@@ -2216,12 +2307,7 @@ export default function Hud({ lang }: HudProps) {
         </div>
 
         <div className="deck-clock">
-          <time dateTime={now.toISOString()}>
-            <span>{longDate.format(now)}</span>
-            <strong>
-              {clockTime.format(now)} <small>{ZONE}</small>
-            </strong>
-          </time>
+          <Clock />
           <button
             type="button"
             className="deck-icon"
@@ -2341,7 +2427,7 @@ export default function Hud({ lang }: HudProps) {
                           <b>{KIND_NAMES[entry.kind]}</b>
                           <span title={entry.text}>{entry.text}</span>
                         </div>
-                        <time>{ago(entry.at, now)}</time>
+                        <Ago at={entry.at} />
                       </li>
                     ))}
                 </ol>
@@ -2420,6 +2506,7 @@ export default function Hud({ lang }: HudProps) {
                 </span>
               </div>
               <div className="deck-ask-main">
+              {contextEl}
               <form className="deck-input" onSubmit={submit}>
                 <label className="hud-sr" htmlFor="hud-input">
                   Type your command
@@ -2651,6 +2738,7 @@ export default function Hud({ lang }: HudProps) {
           <footer className="dash-foot">
             {stagesEl}
             {talkEl}
+            {contextEl}
             {formEl}
           </footer>
         </main>
