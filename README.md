@@ -18,14 +18,48 @@ A Jarvis-style voice console for Windows. You talk or type; VISION answers, rese
 | WhatsApp | Sends messages and starts voice or video calls in the WhatsApp desktop app. A call starts straight away and only stops to ask when the name is unclear; a message is read back before it is sent |
 | Voice | Hold Space to talk, or switch on "Wake" and say "Hey Vision". Speech to text in English, Hindi and other Indian languages runs on your own machine; replies are spoken by the browser |
 
+## What to say
+
+Hold Space and talk, or type in the request box. Spelling does not have to be exact.
+
+| You say | What happens |
+|---|---|
+| "Who is the prime minister of India?" | Chat answers |
+| "Research the market for AI video editors" | A report with sources |
+| "Make a website for my bakery" | The site is built in the preview panel while you watch |
+| "Clone apple.com" | A copy of that page, ready to edit by voice |
+| "Open Zomato and find the best biryani" | The site opens in the preview panel and VISION works it |
+| "Open Spotify" | The app opens and shows live in the preview panel |
+| "WhatsApp video call Mom" | The call starts in WhatsApp |
+| "WhatsApp Rahul that I will be late" | VISION reads the message back, then sends it on your yes |
+| "Call Rahul" | A phone call through Phone Link |
+| "Add captions to my video" | The video editor works on the clip you uploaded |
+| "Take a screenshot", "Turn the volume up" | The computer agent does it |
+
+While an agent is working, the strip above the request box shows which one. What you say next goes to that agent; press the × on the strip to start something new.
+
+## The preview panel
+
+The panel on the right shows whatever VISION is working on, and you can work it yourself too.
+
+- **Websites you build:** shown as they are written, with a Code view beside the Preview.
+- **Websites you visit:** the real page. Click, scroll and type on it, use the address bar, or tell VISION what to do. Log in and pay here yourself.
+- **Installed apps:** a live picture of the app's window. Click, scroll and type on it as you would in the app. The app stays in the background; "Show the real window" brings it forward.
+- **Laptop, Tablet, Phone:** gives the page or app that screen size, so you see its mobile layout.
+- Drag the left edge to change the panel's width, or use Full screen.
+
+After you click into an app's picture, the keyboard goes to that app for as long as your pointer is on the picture. Move the pointer off it, or click VISION's request box, to type to VISION again.
+
 ## Requirements
 
-- Windows 10 or 11 (the computer and phone agents are Windows-only)
+- Windows 10 or 11 (the computer, phone, WhatsApp and app-preview parts are Windows-only)
 - Python 3.10 or newer
 - Node.js 20 or newer
 - Google Chrome or Microsoft Edge
 - A Claude API key
 - Optional: an NVIDIA graphics card for fast speech to text
+- Optional: the WhatsApp desktop app from the Microsoft Store, signed in, for WhatsApp messages and calls
+- Optional: a phone paired in Windows Phone Link, for ordinary calls
 
 ## Setup
 
@@ -96,6 +130,19 @@ All settings live in `backend/.env`; `backend/.env.example` lists them.
 - The computer agent refuses to read secret files such as `.env`.
 - Passwords, OTPs and card details are typed by you, on the page in the preview panel. VISION never types or stores them and is not shown what those fields hold.
 - The browser agent keeps its logins in `backend/browser_profile`. That folder, `.env`, `contacts.json` and `orders.json` (the record of orders you approved) are in `.gitignore` and must stay private.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| A request goes to the wrong agent right after the code changed | The backend was restarting. Wait until it is back, then ask again |
+| The screen does not show a new feature | Refresh the page. With `start.bat`, run `start.bat build` once |
+| "WhatsApp did not open" | Open WhatsApp once, sign in, and leave it on its Chats page |
+| "I could not find that name on WhatsApp" | Say the name as it is saved in WhatsApp; VISION carries on with the same call or message |
+| An app in the preview does not react | Press "Show the real window" and use the app directly. Some apps do not accept clicks from another program |
+| An app stays see-through after a crash | Start the backend again: it undoes this at start-up |
+| Calls do not start | Check that the phone is paired and connected in Phone Link |
+| Speech is slow | Without an NVIDIA graphics card, speech to text runs on the processor. Typing is not affected |
 
 ## Known limits
 
